@@ -1,0 +1,2203 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+The content has been processed where comments have been removed, empty lines have been removed.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Code comments have been removed from supported file types
+- Empty lines have been removed from all files
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  app/
+    actions/
+      auth.ts
+      dcPension.ts
+      emergencyFund.ts
+      nationalPension.ts
+      personalPension.ts
+      policy.ts
+      portfolio.ts
+      roadmap.ts
+      snapshot.ts
+      spousePension.ts
+    api/
+      cron/
+        check-policy/
+          route.ts
+    error.tsx
+    globals.css
+    layout.tsx
+    loading.tsx
+    manifest.ts
+    page.tsx
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/app/actions/auth.ts">
+'use server';
+import crypto from 'crypto';
+import { cookies } from 'next/headers';
+const AUTH_COOKIE_NAME = 'retire_plan_auth_v2';
+const LEGACY_COOKIE_NAME = 'retire_plan_auth_v1';
+const LOCKOUT_COOKIE_NAME = 'retire_plan_pin_lock_v1';
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 5 * 60 * 1000;
+function getPinConfig(): { validPin: string | null; signingSecret: string } {
+  const envPin = process.env.APP_PIN_CODE?.trim();
+  const isProd = process.env.NODE_ENV === 'production';
+  const validPin = envPin || (isProd ? null : '790602');
+  const signingSecret =
+    process.env.AUTH_SESSION_SECRET?.trim() ||
+    process.env.CRON_SECRET?.trim() ||
+    `retire-plan-fallback-secret:${validPin || 'unset'}`;
+  return { validPin, signingSecret };
+}
+function timingSafeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+function createAuthToken(validPin: string, signingSecret: string): string {
+  return crypto
+    .createHmac('sha256', signingSecret)
+    .update(`retire-plan-session-v2:${validPin}`)
+    .digest('hex');
+}
+function signLockState(
+  fails: number,
+  lockedUntil: number,
+  signingSecret: string
+): string {
+  const payload = `${fails}.${lockedUntil}`;
+  const sig = crypto
+    .createHmac('sha256', signingSecret)
+    .update(`retire-plan-lock:${payload}`)
+    .digest('hex')
+    .slice(0, 24);
+  return `${payload}.${sig}`;
+}
+function parseLockState(
+  raw: string | undefined,
+  signingSecret: string
+): { fails: number; lockedUntil: number } {
+  if (!raw) return { fails: 0, lockedUntil: 0 };
+  const parts = raw.split('.');
+  if (parts.length !== 3) return { fails: 0, lockedUntil: 0 };
+  const fails = Number(parts[0]);
+  const lockedUntil = Number(parts[1]);
+  const sig = parts[2];
+  if (!Number.isFinite(fails) || !Number.isFinite(lockedUntil)) {
+    return { fails: 0, lockedUntil: 0 };
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', signingSecret)
+    .update(`retire-plan-lock:${fails}.${lockedUntil}`)
+    .digest('hex')
+    .slice(0, 24);
+  if (!timingSafeCompare(sig, expectedSig)) {
+    return { fails: 0, lockedUntil: 0 };
+  }
+  return { fails, lockedUntil };
+}
+export async function isAuthenticated(): Promise<boolean> {
+  const { validPin, signingSecret } = getPinConfig();
+  if (!validPin) return false;
+  const cookieStore = await cookies();
+  const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+  if (!token) return false;
+  const expectedToken = createAuthToken(validPin, signingSecret);
+  return timingSafeCompare(token, expectedToken);
+}
+export async function verifyPinAction(
+  inputPin: string,
+  rememberDevice: boolean
+) {
+  const { validPin, signingSecret } = getPinConfig();
+  if (!validPin) {
+    return {
+      success: false,
+      message:
+        '서버에 APP_PIN_CODE 환경변수가 설정되지 않았습니다. Vercel 설정을 확인해 주세요.',
+    };
+  }
+  const cookieStore = await cookies();
+  const now = Date.now();
+  const lockState = parseLockState(
+    cookieStore.get(LOCKOUT_COOKIE_NAME)?.value,
+    signingSecret
+  );
+  if (lockState.lockedUntil > now) {
+    const remainMin = Math.ceil((lockState.lockedUntil - now) / 60000);
+    return {
+      success: false,
+      message: `PIN 입력 ${MAX_FAILED_ATTEMPTS}회 실패로 일시 잠금되었습니다. 약 ${remainMin}분 후 다시 시도해 주세요.`,
+    };
+  }
+  const cleanInput = String(inputPin || '').trim();
+  const isMatched = timingSafeCompare(cleanInput, validPin);
+  if (isMatched) {
+    const token = createAuthToken(validPin, signingSecret);
+    cookieStore.set(AUTH_COOKIE_NAME, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      sameSite: 'lax',
+      ...(rememberDevice ? { maxAge: 60 * 60 * 24 * 365 } : {}),
+    });
+    cookieStore.delete(LEGACY_COOKIE_NAME);
+    cookieStore.delete(LOCKOUT_COOKIE_NAME);
+    return { success: true };
+  }
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const baseFails = lockState.lockedUntil > 0 ? 0 : lockState.fails;
+  const nextFails = baseFails + 1;
+  const isNowLocked = nextFails >= MAX_FAILED_ATTEMPTS;
+  const nextLockedUntil = isNowLocked ? now + LOCKOUT_DURATION_MS : 0;
+  cookieStore.set(
+    LOCKOUT_COOKIE_NAME,
+    signLockState(nextFails, nextLockedUntil, signingSecret),
+    {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      sameSite: 'lax',
+      maxAge: 60 * 15,
+    }
+  );
+  if (isNowLocked) {
+    return {
+      success: false,
+      message: `PIN 입력 ${MAX_FAILED_ATTEMPTS}회 연속 실패로 5분간 잠금되었습니다.`,
+    };
+  }
+  const leftAttempts = MAX_FAILED_ATTEMPTS - nextFails;
+  return {
+    success: false,
+    message: `PIN 번호 6자리가 일치하지 않습니다. (남은 시도 ${leftAttempts}회)`,
+  };
+}
+export async function lockScreenAction() {
+  const cookieStore = await cookies();
+  cookieStore.delete(AUTH_COOKIE_NAME);
+  cookieStore.delete(LEGACY_COOKIE_NAME);
+}
+</file>
+
+<file path="src/app/actions/dcPension.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { syncAccountPrincipal } from '@/lib/accountSync';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+export async function saveDcTransactionAction(params: {
+  id?: number;
+  txDate: string;
+  txType: string;
+  amountKrw: number;
+  memo: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, txDate, txType, amountKrw, memo } = params;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+    return { success: false, message: '거래일자 형식이 올바르지 않습니다.' };
+  }
+  const amount = Math.round(Math.abs(Number(amountKrw)));
+  if (!amount || amount <= 0) {
+    return {
+      success: false,
+      message: '금액을 1원 이상 올바르게 입력해 주세요.',
+    };
+  }
+  const cleanType = txType?.trim() || '입금(정기부담금)';
+  const isDividend = cleanType.startsWith('배당');
+  const isInterest = cleanType.startsWith('이자');
+  const taxTag = isDividend
+    ? '운용수익(배당)'
+    : isInterest
+    ? '운용수익(이자)'
+    : '퇴직소득(이연)';
+  const defaultMemoMap: Record<string, string> = {
+    '입금(이전부담금)': 'DB형 → DC형 전환 계약이전 일시금',
+    '입금(수시부담금)': `${txDate.slice(0, 4)}년 귀속 수시부담금 (회사납입)`,
+    '입금(정기부담금)': `${txDate.slice(0, 4)}년 정기부담금 (정산납입)`,
+    '배당(주식현금배당)': `${txDate.slice(0, 7)} ETF 주식현금배당 입금`,
+    '이자(고유대이자)': `${txDate.slice(0, 7)} 고유대이자 입금`,
+  };
+  const cleanMemo =
+    memo?.trim() ||
+    defaultMemoMap[cleanType] ||
+    `${txDate.slice(0, 7)} DC형 퇴직연금 거래`;
+  if (id && id > 0) {
+    await sql`
+      UPDATE transactions
+      SET tx_date = ${txDate},
+          tx_type = ${cleanType},
+          tax_tag = CASE
+            WHEN ${isDividend} THEN '운용수익(배당)'
+            WHEN ${isInterest} THEN '운용수익(이자)'
+            WHEN tax_tag IN ('운용수익(배당)', '운용수익(이자)') THEN '퇴직소득(이연)'
+            ELSE tax_tag
+          END,
+          amount_krw = ${amount},
+          memo = ${cleanMemo}
+      WHERE id = ${id} AND account_code = 'DC_SHINHAN'
+    `;
+  } else {
+    await sql`
+      INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+      VALUES ('DC_SHINHAN', ${txDate}, ${cleanType}, ${taxTag}, ${amount}, ${cleanMemo})
+    `;
+  }
+  await syncAccountPrincipal('DC_SHINHAN');
+  revalidatePath('/');
+  return {
+    success: true,
+    message: id
+      ? `${txDate} ${cleanType} 내역(${amount.toLocaleString()}원)이 수정되었습니다.`
+      : `${txDate} ${cleanType} ${amount.toLocaleString()}원이 DB에 등록되었습니다.`,
+  };
+}
+// 1-2. 신한은행 DC 원장 내역 삭제
+export async function deleteDcTransactionAction(txId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  await sql`
+    DELETE FROM transactions
+    WHERE id = ${txId} AND account_code = 'DC_SHINHAN'
+  `;
+  await syncAccountPrincipal('DC_SHINHAN');
+  revalidatePath('/');
+  return { success: true, message: '선택한 내역이 삭제되었습니다.' };
+}
+</file>
+
+<file path="src/app/actions/emergencyFund.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { syncAccountPrincipal } from '@/lib/accountSync';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+const ALLOWED_ACCOUNTS = ['ISA_MIRAE', 'PENSION_SAVINGS_2'] as const;
+type EmergencyAccountCode = (typeof ALLOWED_ACCOUNTS)[number];
+function isValidEmergencyAccount(code: string): code is EmergencyAccountCode {
+  return (ALLOWED_ACCOUNTS as readonly string[]).includes(code);
+}
+export async function saveIsaCycleAction(params: {
+  id?: number;
+  accountName: string;
+  isaType: '일반형' | '서민형';
+  openDate: string;
+  maturityDate: string;
+  closedDate?: string | null;
+  transferToPensionKrw?: number;
+  memo: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const {
+    id,
+    accountName,
+    isaType,
+    openDate,
+    maturityDate,
+    closedDate,
+    transferToPensionKrw,
+    memo,
+  } = params;
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(openDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(maturityDate)
+  ) {
+    return {
+      success: false,
+      message: '개설일과 만기일 형식을 YYYY-MM-DD로 입력해 주세요.',
+    };
+  }
+  if (maturityDate <= openDate) {
+    return {
+      success: false,
+      message: '만기일은 개설일보다 이후 날짜여야 합니다.',
+    };
+  }
+  const cleanType = isaType === '서민형' ? '서민형' : '일반형';
+  const cleanName = accountName?.trim() || '미래에셋 중개형 ISA';
+  const cleanMemo = memo?.trim() || '';
+  const safeClosedDate =
+    closedDate && /^\d{4}-\d{2}-\d{2}$/.test(closedDate) ? closedDate : null;
+  const safeTransfer = Math.max(0, Math.round(Number(transferToPensionKrw) || 0));
+  if (id && id > 0) {
+    await sql`
+      UPDATE isa_cycles
+      SET account_name = ${cleanName},
+          isa_type = ${cleanType},
+          open_date = ${openDate},
+          maturity_date = ${maturityDate},
+          closed_date = COALESCE(${safeClosedDate}, closed_date),
+          transfer_to_pension_krw = ${safeTransfer},
+          memo = ${cleanMemo},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${id}
+    `;
+  } else {
+    const maxRows =
+      await sql`SELECT COALESCE(MAX(cycle_no), 0) AS max_no FROM isa_cycles`;
+    const nextNo = Number(maxRows[0]?.max_no || 0) + 1;
+    await sql.transaction((tx) => [
+      tx`
+        UPDATE isa_cycles
+        SET status = 'MATURED_CLOSED',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'ACTIVE'
+      `,
+      tx`
+        INSERT INTO isa_cycles (
+          cycle_no, account_name, isa_type, open_date, maturity_date, status, extended_count, memo
+        )
+        VALUES (
+          ${nextNo}, ${cleanName}, ${cleanType}, ${openDate}, ${maturityDate}, 'ACTIVE', 0, ${cleanMemo}
+        )
+      `,
+    ]);
+  }
+  revalidatePath('/');
+  return {
+    success: true,
+    message: `중개형 ISA 정보(개설 ${openDate} / 만기 ${maturityDate} · ${cleanType})가 저장되었습니다.`,
+  };
+}
+export async function extendIsaCycleAction(params: {
+  id: number;
+  newMaturityDate: string;
+  memo?: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, newMaturityDate, memo } = params;
+  if (!id || id <= 0) {
+    return { success: false, message: '연장할 ISA 계좌를 찾을 수 없습니다.' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newMaturityDate)) {
+    return { success: false, message: '새 만기일 형식이 올바르지 않습니다.' };
+  }
+  const rows = await sql`
+    SELECT to_char(maturity_date, 'YYYY-MM-DD') AS prev_maturity, extended_count, memo
+    FROM isa_cycles
+    WHERE id = ${id}
+    LIMIT 1
+  `;
+  if (rows.length === 0) {
+    return {
+      success: false,
+      message: '해당 ISA 계좌 레코드를 찾을 수 없습니다.',
+    };
+  }
+  const prevMaturity = String(rows[0].prev_maturity);
+  if (newMaturityDate <= prevMaturity) {
+    return {
+      success: false,
+      message: `연장할 만기일은 기존 만기일(${prevMaturity})보다 이후여야 합니다.`,
+    };
+  }
+  const nextCount = Number(rows[0].extended_count || 0) + 1;
+  const appendLog = `[${nextCount}차 만기연장: ${prevMaturity}→${newMaturityDate}]${
+    memo?.trim() ? ` ${memo.trim()}` : ''
+  }`;
+  const existingMemo = String(rows[0].memo || '').trim();
+  const mergedMemo = existingMemo ? `${existingMemo} / ${appendLog}` : appendLog;
+  await sql`
+    UPDATE isa_cycles
+    SET maturity_date = ${newMaturityDate},
+        extended_count = ${nextCount},
+        memo = ${mergedMemo},
+        updated_at = CURRENT_TIMESTAMP
+    WHERE id = ${id}
+  `;
+  revalidatePath('/');
+  return {
+    success: true,
+    message: `ISA 만기일이 ${prevMaturity}에서 ${newMaturityDate}로 연장(${nextCount}차 갱신)되었습니다.`,
+  };
+}
+// ISA 만기 해지 후 신규 개설 (+ 원장 자동 기입을 단일 DB 트랜잭션으로 원자적 처리)
+export async function renewNewIsaCycleAction(params: {
+  prevCycleId: number;
+  closedDate: string;
+  transferToPensionKrw: number;
+  targetPensionAccount?:
+    | 'PENSION_SAVINGS_1'
+    | 'IRP_PERSONAL'
+    | 'PENSION_SAVINGS_2';
+  autoRecordLedger?: boolean;
+  closeMemo?: string;
+  newAccountName: string;
+  newIsaType: '일반형' | '서민형';
+  newOpenDate: string;
+  newMaturityDate: string;
+  newMemo?: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const {
+    prevCycleId,
+    closedDate,
+    transferToPensionKrw,
+    targetPensionAccount,
+    autoRecordLedger,
+    closeMemo,
+    newAccountName,
+    newIsaType,
+    newOpenDate,
+    newMaturityDate,
+    newMemo,
+  } = params;
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(closedDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(newOpenDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(newMaturityDate)
+  ) {
+    return {
+      success: false,
+      message: '해지일·신규 개설일·신규 만기일을 정확히 입력해 주세요.',
+    };
+  }
+  if (newMaturityDate <= newOpenDate) {
+    return {
+      success: false,
+      message: '신규 만기일은 신규 개설일보다 이후 날짜여야 합니다.',
+    };
+  }
+  const transferAmt = Math.max(0, Math.round(Number(transferToPensionKrw) || 0));
+  const resolvedTargetAccount:
+    | 'PENSION_SAVINGS_1'
+    | 'IRP_PERSONAL'
+    | 'PENSION_SAVINGS_2' =
+    targetPensionAccount === 'IRP_PERSONAL'
+      ? 'IRP_PERSONAL'
+      : targetPensionAccount === 'PENSION_SAVINGS_2'
+      ? 'PENSION_SAVINGS_2'
+      : 'PENSION_SAVINGS_1';
+  const targetAccountLabel =
+    resolvedTargetAccount === 'IRP_PERSONAL'
+      ? '개인형 IRP'
+      : resolvedTargetAccount === 'PENSION_SAVINGS_2'
+      ? '연금저축2'
+      : '연금저축1';
+  const targetTabPrefix =
+    resolvedTargetAccount === 'PENSION_SAVINGS_2' ? '5번' : '4번';
+  const shouldRecordLedger = autoRecordLedger !== false && transferAmt > 0;
+  const [prevRows, maxRows] = await Promise.all([
+    sql`SELECT cycle_no, memo FROM isa_cycles WHERE id = ${prevCycleId} LIMIT 1`,
+    sql`SELECT COALESCE(MAX(cycle_no), 0) AS max_no FROM isa_cycles`,
+  ]);
+  if (prevRows.length === 0) {
+    return {
+      success: false,
+      message: '해지 처리할 기존 ISA 회차 정보를 찾을 수 없습니다.',
+    };
+  }
+  const prevCycleNo = Number(prevRows[0]?.cycle_no || 1);
+  const prevMemo = String(prevRows[0]?.memo || '').trim();
+  const closingNote = closeMemo?.trim()
+    ? `[만기해지 ${closedDate} · ${targetAccountLabel} 전환 ${transferAmt.toLocaleString()}원] ${closeMemo.trim()}`
+    : `[만기해지 ${closedDate}] ${targetAccountLabel} 전환 ${transferAmt.toLocaleString()}원`;
+  const mergedPrevMemo = prevMemo ? `${prevMemo} / ${closingNote}` : closingNote;
+  const nextCycleNo = Math.max(
+    prevCycleNo + 1,
+    Number(maxRows[0]?.max_no || 0) + 1
+  );
+  const cleanType = newIsaType === '서민형' ? '서민형' : '일반형';
+  const cleanNewName =
+    newAccountName?.trim() || `미래에셋 중개형 ISA (${nextCycleNo}기)`;
+  const cleanNewMemo =
+    newMemo?.trim() || `${prevCycleNo}기 만기 해지 후 ${nextCycleNo}기 신규 개설`;
+  const customNote = closeMemo?.trim() ? ` (${closeMemo.trim()})` : '';
+  const isaOutMemo = `${prevCycleNo}기 ISA 만기전환 → ${targetAccountLabel}${customNote}`;
+  const pensionInMemo = `${prevCycleNo}기 ISA 만기전환 입금 (60일 특례)${customNote}`;
+  // 기존 기수 마감 · 신규 기수 개설 · 양쪽 원장 기록을 단일 DB 트랜잭션으로 실행 (전부 성공 또는 전부 롤백)
+  await sql.transaction((tx) => {
+    const queries = [
+      tx`
+        UPDATE isa_cycles
+        SET status = 'MATURED_CLOSED',
+            closed_date = ${closedDate},
+            transfer_to_pension_krw = ${transferAmt},
+            memo = ${mergedPrevMemo},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${prevCycleId}
+      `,
+      tx`
+        UPDATE isa_cycles
+        SET status = 'MATURED_CLOSED',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'ACTIVE' AND id <> ${prevCycleId}
+      `,
+      tx`
+        INSERT INTO isa_cycles (
+          cycle_no, account_name, isa_type, open_date, maturity_date, status, extended_count, memo
+        )
+        VALUES (
+          ${nextCycleNo}, ${cleanNewName}, ${cleanType}, ${newOpenDate}, ${newMaturityDate}, 'ACTIVE', 0, ${cleanNewMemo}
+        )
+      `,
+    ];
+    if (shouldRecordLedger) {
+      queries.push(
+        tx`
+          INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+          VALUES ('ISA_MIRAE', ${closedDate}, '출금(ISA만기전환)', 'ISA만기전환(출금)', ${-transferAmt}, ${isaOutMemo})
+        `,
+        tx`
+          INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+          VALUES (${resolvedTargetAccount}, ${closedDate}, '입금(ISA만기전환)', 'ISA전환(특례)', ${transferAmt}, ${pensionInMemo})
+        `
+      );
+    }
+    return queries;
+  });
+  if (shouldRecordLedger) {
+    await Promise.all([
+      syncAccountPrincipal('ISA_MIRAE'),
+      syncAccountPrincipal(resolvedTargetAccount),
+    ]);
+  }
+  revalidatePath('/');
+  const ledgerMsg = shouldRecordLedger
+    ? ` · 원장 자동 기입 완료(5번 ISA -${transferAmt.toLocaleString()}원 / ${targetTabPrefix} ${targetAccountLabel} +${transferAmt.toLocaleString()}원)`
+    : '';
+  return {
+    success: true,
+    message: `${prevCycleNo}기 ISA를 만기 해지하고 ${nextCycleNo}기(${newOpenDate} ~ ${newMaturityDate})를 신규 개설했습니다.${ledgerMsg}`,
+  };
+}
+export async function deleteIsaCycleAction(cycleId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const allRows =
+    await sql`SELECT id, status FROM isa_cycles ORDER BY cycle_no DESC, id DESC`;
+  if (allRows.length <= 1) {
+    return {
+      success: false,
+      message:
+        '최소 1개의 ISA 계좌 정보는 유지되어야 합니다. 날짜 변경은 [개설·만기 수정]을 이용해 주세요.',
+    };
+  }
+  const target = allRows.find((r) => Number(r.id) === cycleId);
+  const nextActiveRow = allRows.find((r) => Number(r.id) !== cycleId);
+  if (target?.status === 'ACTIVE' && nextActiveRow) {
+    await sql.transaction((tx) => [
+      tx`DELETE FROM isa_cycles WHERE id = ${cycleId}`,
+      tx`
+        UPDATE isa_cycles
+        SET status = 'ACTIVE',
+            closed_date = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${Number(nextActiveRow.id)}
+      `,
+    ]);
+  } else {
+    await sql`DELETE FROM isa_cycles WHERE id = ${cycleId}`;
+  }
+  revalidatePath('/');
+  return { success: true, message: '선택한 ISA 회차 이력이 삭제되었습니다.' };
+}
+// =========================================================================
+// 1. 비상금·학자금 원장 (입금 · 출금 · 배당 · 이자)
+// =========================================================================
+export async function saveEmergencyTxAction(params: {
+  id?: number;
+  accountCode: string;
+  txDate: string;
+  txType: string;
+  amountKrw: number;
+  memo: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, accountCode, txDate, txType, amountKrw, memo } = params;
+  if (!isValidEmergencyAccount(accountCode)) {
+    return { success: false, message: '올바른 계좌를 선택해 주세요.' };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+    return { success: false, message: '거래일자 형식이 올바르지 않습니다.' };
+  }
+  const absAmount = Math.round(Math.abs(Number(amountKrw)));
+  if (!absAmount || absAmount <= 0) {
+    return {
+      success: false,
+      message: '금액을 1원 이상 올바르게 입력해 주세요.',
+    };
+  }
+  const cleanType =
+    txType?.trim() ||
+    (accountCode === 'ISA_MIRAE' ? '입금(ISA납입)' : '입금(비공제원금)');
+  const isWithdrawal = cleanType.startsWith('출금');
+  const isDividend = cleanType.startsWith('배당');
+  const isInterest = cleanType.startsWith('이자');
+  const signedAmount = isWithdrawal ? -absAmount : absAmount;
+  const taxTag =
+    cleanType === '입금(ISA납입)'
+      ? 'ISA비과세(납입)'
+      : cleanType === '입금(ISA만기전환)'
+      ? 'ISA전환(특례)'
+      : cleanType === '입금(비공제원금)'
+      ? '비공제(비과세원금)'
+      : cleanType === '출금(학자금/비상금)'
+      ? '원금인출(비과세)'
+      : cleanType === '출금(ISA만기전환)'
+      ? 'ISA만기전환(출금)'
+      : isDividend
+      ? '운용수익(배당)'
+      : isInterest
+      ? '운용수익(이자)'
+      : '원금납입';
+  const acctLabel = accountCode === 'ISA_MIRAE' ? '중개형 ISA' : '연금저축2';
+  const cleanMemo =
+    memo?.trim() || `${txDate.slice(0, 7)} ${acctLabel} ${cleanType}`;
+  if (id && id > 0) {
+    const prevRows = await sql`
+      SELECT account_code FROM transactions
+      WHERE id = ${id} AND account_code IN ('ISA_MIRAE', 'PENSION_SAVINGS_2')
+      LIMIT 1
+    `;
+    const prevCode = prevRows[0]?.account_code as
+      | EmergencyAccountCode
+      | undefined;
+    await sql`
+      UPDATE transactions
+      SET account_code = ${accountCode},
+          tx_date = ${txDate},
+          tx_type = ${cleanType},
+          tax_tag = ${taxTag},
+          amount_krw = ${signedAmount},
+          memo = ${cleanMemo}
+      WHERE id = ${id}
+        AND account_code IN ('ISA_MIRAE', 'PENSION_SAVINGS_2')
+    `;
+    if (prevCode && prevCode !== accountCode) {
+      await syncAccountPrincipal(prevCode);
+    }
+  } else {
+    await sql`
+      INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+      VALUES (${accountCode}, ${txDate}, ${cleanType}, ${taxTag}, ${signedAmount}, ${cleanMemo})
+    `;
+  }
+  await syncAccountPrincipal(accountCode);
+  revalidatePath('/');
+  const displayAmount = isWithdrawal
+    ? `-${absAmount.toLocaleString()}원`
+    : `${absAmount.toLocaleString()}원`;
+  return {
+    success: true,
+    message: id
+      ? `[${acctLabel}] ${txDate} ${cleanType} 내역(${displayAmount})이 수정되었습니다.`
+      : `[${acctLabel}] ${txDate} ${cleanType} ${displayAmount}이 DB에 등록되었습니다.`,
+  };
+}
+export async function deleteEmergencyTxAction(txId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const deleted = await sql`
+    DELETE FROM transactions
+    WHERE id = ${txId}
+      AND account_code IN ('ISA_MIRAE', 'PENSION_SAVINGS_2')
+    RETURNING account_code
+  `;
+  const code = deleted[0]?.account_code as EmergencyAccountCode | undefined;
+  if (code) {
+    await syncAccountPrincipal(code);
+  }
+  revalidatePath('/');
+  return { success: true, message: '선택한 원장 내역이 삭제되었습니다.' };
+}
+</file>
+
+<file path="src/app/actions/nationalPension.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { syncNpsAccountPrincipal } from '@/lib/accountSync';
+const UNAUTH_MSG = '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 입력해 주세요.';
+export async function saveNpsMonthlyPaymentAction(params: {
+  id?: number;
+  yearMonth: string;
+  employeePaidKrw: number;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, yearMonth, employeePaidKrw } = params;
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) {
+    return { success: false, message: '귀속연월 형식이 올바르지 않습니다.' };
+  }
+  if (!employeePaidKrw || employeePaidKrw <= 0) {
+    return { success: false, message: '납입 금액을 올바르게 입력해 주세요.' };
+  }
+  const employerPaidKrw = Math.round(employeePaidKrw);
+  const totalContributionKrw = Math.round(employeePaidKrw * 2);
+  const txDate = `${yearMonth}-10`;
+  const memoText = `[${yearMonth} 귀속] 본인 50%(${employeePaidKrw.toLocaleString()}원) + 회사 50%(${employerPaidKrw.toLocaleString()}원)`;
+  if (id && id > 0) {
+    const duplicate = await sql`
+      SELECT id FROM transactions
+      WHERE account_code = 'NPS_MAIN'
+        AND tx_type = '입금'
+        AND to_char(tx_date, 'YYYY-MM') = ${yearMonth}
+        AND id <> ${id}
+      LIMIT 1
+    `;
+    if (duplicate.length > 0) {
+      return {
+        success: false,
+        message: `${yearMonth}분 납입 내역이 이미 등록되어 있습니다. 해당 월 항목을 직접 수정해 주세요.`,
+      };
+    }
+    await sql`
+      UPDATE transactions
+      SET amount_krw = ${totalContributionKrw},
+          memo = ${memoText},
+          tx_date = ${txDate}
+      WHERE id = ${id}
+        AND account_code = 'NPS_MAIN'
+        AND tx_type = '입금'
+    `;
+  } else {
+    const existing = await sql`
+      SELECT id FROM transactions
+      WHERE account_code = 'NPS_MAIN'
+        AND tx_type = '입금'
+        AND to_char(tx_date, 'YYYY-MM') = ${yearMonth}
+      LIMIT 1
+    `;
+    if (existing.length > 0) {
+      await sql`
+        UPDATE transactions
+        SET amount_krw = ${totalContributionKrw},
+            memo = ${memoText},
+            tx_date = ${txDate}
+        WHERE id = ${existing[0].id}
+      `;
+    } else {
+      await sql`
+        INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+        VALUES ('NPS_MAIN', ${txDate}, '입금', '공적연금', ${totalContributionKrw}, ${memoText})
+      `;
+    }
+  }
+  await syncNpsAccountPrincipal();
+  revalidatePath('/');
+  return {
+    success: true,
+    message:
+      id && id > 0
+        ? `${yearMonth}분 국민연금 납입 내역이 총 ${totalContributionKrw.toLocaleString()}원(본인+회사)으로 수정되었습니다.`
+        : `${yearMonth}분 국민연금 총 ${totalContributionKrw.toLocaleString()}원(본인+회사)이 저장되었습니다.`,
+  };
+}
+// 2. 국민연금 추납(추후납부) 납입 내역 저장 및 수정 (본인 100% 납부)
+export async function saveNpsChunapPaymentAction(params: {
+  id?: number;
+  payDate: string;
+  chunapMonths: number;
+  totalAmountKrw: number;
+  memo?: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, payDate, chunapMonths, totalAmountKrw, memo } = params;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(payDate)) {
+    return { success: false, message: '추납 납부일자 형식이 올바르지 않습니다.' };
+  }
+  const months = Math.floor(Number(chunapMonths));
+  const totalAmt = Math.round(Number(totalAmountKrw));
+  if (!months || months <= 0 || months > 119) {
+    return {
+      success: false,
+      message: '추납 개월수는 1개월 이상 119개월 이하로 입력해 주세요.',
+    };
+  }
+  if (!totalAmt || totalAmt <= 0) {
+    return { success: false, message: '추납 총액수를 올바르게 입력해 주세요.' };
+  }
+  const perMonthAmt = Math.round(totalAmt / months);
+  const taxTag = `추납_${months}개월`;
+  const finalMemo =
+    memo?.trim() ||
+    `추납 ${months}개월 납부 (월 환산 ${perMonthAmt.toLocaleString()}원 · 본인 100%)`;
+  if (id && id > 0) {
+    await sql`
+      UPDATE transactions
+      SET tx_date = ${payDate},
+          tax_tag = ${taxTag},
+          amount_krw = ${totalAmt},
+          memo = ${finalMemo}
+      WHERE id = ${id}
+        AND account_code = 'NPS_MAIN'
+        AND tx_type = '추납'
+    `;
+  } else {
+    await sql`
+      INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+      VALUES ('NPS_MAIN', ${payDate}, '추납', ${taxTag}, ${totalAmt}, ${finalMemo})
+    `;
+  }
+  await syncNpsAccountPrincipal();
+  revalidatePath('/');
+  return {
+    success: true,
+    message:
+      id && id > 0
+        ? `국민연금 추납 내역이 ${months}개월(총 ${totalAmt.toLocaleString()}원)으로 수정되었습니다.`
+        : `국민연금 추납 ${months}개월(총 ${totalAmt.toLocaleString()}원)이 DB에 저장되었습니다.`,
+  };
+}
+// 3. 월별 납입 또는 추납 납입 내역 삭제
+export async function deleteNpsMonthlyPaymentAction(txId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  await sql`
+    DELETE FROM transactions
+    WHERE id = ${txId} AND account_code = 'NPS_MAIN'
+  `;
+  await syncNpsAccountPrincipal();
+  revalidatePath('/');
+  return { success: true };
+}
+</file>
+
+<file path="src/app/actions/personalPension.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { syncAccountPrincipal } from '@/lib/accountSync';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+const ALLOWED_ACCOUNTS = ['PENSION_SAVINGS_1', 'IRP_PERSONAL'] as const;
+type PersonalAccountCode = (typeof ALLOWED_ACCOUNTS)[number];
+function isValidPersonalAccount(code: string): code is PersonalAccountCode {
+  return (ALLOWED_ACCOUNTS as readonly string[]).includes(code);
+}
+export async function savePersonalTxAction(params: {
+  id?: number;
+  accountCode: string;
+  txDate: string;
+  txType: string;
+  amountKrw: number;
+  memo: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, accountCode, txDate, txType, amountKrw, memo } = params;
+  if (!isValidPersonalAccount(accountCode)) {
+    return {
+      success: false,
+      message: '올바른 개인연금 계좌를 선택해 주세요.',
+    };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+    return { success: false, message: '거래일자 형식이 올바르지 않습니다.' };
+  }
+  const amount = Math.round(Math.abs(Number(amountKrw)));
+  if (!amount || amount <= 0) {
+    return {
+      success: false,
+      message: '금액을 1원 이상 올바르게 입력해 주세요.',
+    };
+  }
+  const cleanType = txType?.trim() || '입금(세액공제)';
+  const isDividend = cleanType.startsWith('배당');
+  const isInterest = cleanType.startsWith('이자');
+  const taxTag =
+    cleanType === '입금(세액공제)'
+      ? '세액공제(납입)'
+      : cleanType === '입금(ISA만기전환)'
+      ? 'ISA전환(특례)'
+      : cleanType === '입금(비공제/추가)'
+      ? '비공제(원금)'
+      : isDividend
+      ? '운용수익(배당)'
+      : isInterest
+      ? '운용수익(이자)'
+      : '세액공제(납입)';
+  const acctLabel =
+    accountCode === 'PENSION_SAVINGS_1' ? '연금저축1' : '개인형 IRP';
+  const cleanMemo =
+    memo?.trim() || `${txDate.slice(0, 7)} ${acctLabel} ${cleanType}`;
+  if (id && id > 0) {
+    const prevRows = await sql`
+      SELECT account_code FROM transactions
+      WHERE id = ${id} AND account_code IN ('PENSION_SAVINGS_1', 'IRP_PERSONAL')
+      LIMIT 1
+    `;
+    const prevCode = prevRows[0]?.account_code as
+      | PersonalAccountCode
+      | undefined;
+    await sql`
+      UPDATE transactions
+      SET account_code = ${accountCode},
+          tx_date = ${txDate},
+          tx_type = ${cleanType},
+          tax_tag = ${taxTag},
+          amount_krw = ${amount},
+          memo = ${cleanMemo}
+      WHERE id = ${id}
+        AND account_code IN ('PENSION_SAVINGS_1', 'IRP_PERSONAL')
+    `;
+    if (prevCode && prevCode !== accountCode) {
+      await syncAccountPrincipal(prevCode);
+    }
+  } else {
+    await sql`
+      INSERT INTO transactions (account_code, tx_date, tx_type, tax_tag, amount_krw, memo)
+      VALUES (${accountCode}, ${txDate}, ${cleanType}, ${taxTag}, ${amount}, ${cleanMemo})
+    `;
+  }
+  await syncAccountPrincipal(accountCode);
+  revalidatePath('/');
+  return {
+    success: true,
+    message: id
+      ? `[${acctLabel}] ${txDate} ${cleanType} 내역(${amount.toLocaleString()}원)이 수정되었습니다.`
+      : `[${acctLabel}] ${txDate} ${cleanType} ${amount.toLocaleString()}원이 DB에 등록되었습니다.`,
+  };
+}
+// 1-2. 개인연금 원장 내역 삭제
+export async function deletePersonalTxAction(txId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const deleted = await sql`
+    DELETE FROM transactions
+    WHERE id = ${txId}
+      AND account_code IN ('PENSION_SAVINGS_1', 'IRP_PERSONAL')
+    RETURNING account_code
+  `;
+  const code = deleted[0]?.account_code as PersonalAccountCode | undefined;
+  if (code) {
+    await syncAccountPrincipal(code);
+  }
+  revalidatePath('/');
+  return { success: true, message: '선택한 원장 내역이 삭제되었습니다.' };
+}
+</file>
+
+<file path="src/app/actions/policy.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { runPolicyDetection } from '@/lib/policyDetector';
+import { isAuthenticated } from '@/app/actions/auth';
+const UNAUTHORIZED_MSG =
+  '보안 인증이 만료되었습니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+export async function checkPolicyUpdatesAction() {
+  if (!(await isAuthenticated())) {
+    return { success: false, insertedCount: 0, message: UNAUTHORIZED_MSG };
+  }
+  const result = await runPolicyDetection();
+  if (result.insertedCount > 0) {
+    revalidatePath('/');
+  }
+  return result;
+}
+export async function approvePolicyProposalAction(
+  proposalId: number,
+  overrideValue?: number
+) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTHORIZED_MSG };
+  }
+  const rows = await sql`
+    SELECT * FROM policy_proposals WHERE id = ${proposalId} LIMIT 1
+  `;
+  if (rows.length === 0) {
+    return { success: false, message: '해당 정책 제안 내역을 찾을 수 없습니다.' };
+  }
+  const proposal = rows[0];
+  const finalValue =
+    overrideValue !== undefined && !Number.isNaN(overrideValue)
+      ? overrideValue
+      : Number(proposal.proposed_value_num);
+  await sql.transaction((tx) => {
+    const queries = [];
+    if (proposal.change_type === 'PARAM_AUTO') {
+      queries.push(
+        tx`
+          INSERT INTO policy_rules (
+            rule_key, effective_year, category, label, value_num, unit, law_basis, updated_at
+          )
+          VALUES (
+            ${proposal.rule_key},
+            ${Number(proposal.effective_year)},
+            ${proposal.category},
+            ${proposal.label},
+            ${finalValue},
+            ${proposal.unit},
+            ${proposal.law_basis || '사용자 원클릭 승인 반영'},
+            CURRENT_TIMESTAMP
+          )
+          ON CONFLICT (rule_key, effective_year)
+          DO UPDATE SET
+            value_num = EXCLUDED.value_num,
+            law_basis = EXCLUDED.law_basis,
+            updated_at = CURRENT_TIMESTAMP
+        `
+      );
+    }
+    queries.push(
+      tx`
+        UPDATE policy_proposals
+        SET status = 'APPROVED',
+            proposed_value_num = ${finalValue},
+            resolved_at = CURRENT_TIMESTAMP
+        WHERE id = ${proposalId}
+      `
+    );
+    return queries;
+  });
+  revalidatePath('/');
+  return {
+    success: true,
+    message: `[${proposal.effective_year}년 ${proposal.label}] 변경안이 앱 정책 DB에 즉시 적용되었습니다.`,
+  };
+}
+// 3. 정책 변경안 무시(거절)
+export async function rejectPolicyProposalAction(proposalId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTHORIZED_MSG };
+  }
+  await sql`
+    UPDATE policy_proposals
+    SET status = 'REJECTED',
+        resolved_at = CURRENT_TIMESTAMP
+    WHERE id = ${proposalId}
+  `;
+  revalidatePath('/');
+  return { success: true, message: '해당 정책 제안을 무시(거절) 처리했습니다.' };
+}
+// 4. 승인된 정책을 이전 상태로 안전하게 되돌리기 (단일 DB 트랜잭션 원자적 롤백)
+export async function rollbackPolicyProposalAction(proposalId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTHORIZED_MSG };
+  }
+  const rows = await sql`
+    SELECT * FROM policy_proposals WHERE id = ${proposalId} LIMIT 1
+  `;
+  if (rows.length === 0) {
+    return { success: false, message: '이력을 찾을 수 없습니다.' };
+  }
+  const proposal = rows[0];
+  const restoreExisting =
+    proposal.existed_before &&
+    proposal.current_value_num !== null &&
+    proposal.current_value_num !== undefined;
+  await sql.transaction((tx) => [
+    restoreExisting
+      ? tx`
+          UPDATE policy_rules
+          SET value_num = ${Number(proposal.current_value_num)},
+              updated_at = CURRENT_TIMESTAMP
+          WHERE rule_key = ${proposal.rule_key}
+            AND effective_year = ${Number(proposal.effective_year)}
+        `
+      : tx`
+          DELETE FROM policy_rules
+          WHERE rule_key = ${proposal.rule_key}
+            AND effective_year = ${Number(proposal.effective_year)}
+        `,
+    tx`
+      UPDATE policy_proposals
+      SET status = 'PENDING',
+          resolved_at = NULL
+      WHERE id = ${proposalId}
+    `,
+  ]);
+  revalidatePath('/');
+  return {
+    success: true,
+    message: `[${proposal.effective_year}년 ${proposal.label}] 이전 상태로 복원하고 승인 대기함으로 되돌렸습니다.`,
+  };
+}
+// 5. 사용자가 직접 뉴스/고시를 보고 승인 대기함에 제안 추가
+export async function createManualPolicyProposalAction(params: {
+  ruleKey: string;
+  effectiveYear: number;
+  proposedValueNum: number;
+  summary: string;
+  lawBasis: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTHORIZED_MSG };
+  }
+  const exactRows = await sql`
+    SELECT * FROM policy_rules
+    WHERE rule_key = ${params.ruleKey}
+      AND effective_year = ${params.effectiveYear}
+    LIMIT 1
+  `;
+  const latestRows = await sql`
+    SELECT * FROM policy_rules
+    WHERE rule_key = ${params.ruleKey}
+    ORDER BY effective_year DESC
+    LIMIT 1
+  `;
+  if (latestRows.length === 0) {
+    return { success: false, message: '존재하지 않는 정책 코드입니다.' };
+  }
+  const existedBefore = exactRows.length > 0;
+  const base = existedBefore ? exactRows[0] : latestRows[0];
+  await sql`
+    INSERT INTO policy_proposals (
+      rule_key, effective_year, category, label, change_type,
+      current_value_num, proposed_value_num, unit,
+      summary, law_basis, source_url, confidence_status, status, existed_before
+    )
+    VALUES (
+      ${base.rule_key},
+      ${params.effectiveYear},
+      ${base.category},
+      ${base.label},
+      'PARAM_AUTO',
+      ${Number(base.value_num)},
+      ${params.proposedValueNum},
+      ${base.unit},
+      ${params.summary || '사용자 직접 등록 정책 변경안'},
+      ${params.lawBasis || '사용자 확인 고시'},
+      '',
+      '시행확정',
+      'PENDING',
+      ${existedBefore}
+    )
+  `;
+  revalidatePath('/');
+  return {
+    success: true,
+    message:
+      '승인 대기함에 정책 변경안이 등록되었습니다. 내용을 확인한 뒤 원클릭 승인하세요.',
+  };
+}
+// 6. 승인·거절 이력 항목 삭제
+export async function deletePolicyProposalAction(proposalId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTHORIZED_MSG };
+  }
+  await sql`
+    DELETE FROM policy_proposals
+    WHERE id = ${proposalId}
+  `;
+  revalidatePath('/');
+  return { success: true, message: '선택한 정책 이력을 목록에서 삭제했습니다.' };
+}
+</file>
+
+<file path="src/app/actions/portfolio.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { classifyDcAssetType, fetchNaverStockQuote } from '@/lib/naverStock';
+import {
+  ACCOUNT_LABEL_MAP,
+  INVEST_ACCOUNT_CODES,
+  InvestAccountCode,
+  isValidInvestAccount,
+  syncAccountBalance,
+} from '@/lib/accountSync';
+const UNAUTH_MSG = '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+export async function lookupTickerAction(ticker: string) {
+  if (!(await isAuthenticated())) {
+    return {
+      success: false,
+      ticker,
+      stockName: '',
+      currentPrice: 0,
+      assetType: '위험자산' as const,
+      message: UNAUTH_MSG,
+    };
+  }
+  return fetchNaverStockQuote(ticker);
+}
+// 2. 보유 투자 종목 등록 및 수정 (평균 매입단가 avg_buy_price 지원)
+export async function saveHoldingAction(params: {
+  id?: number;
+  accountCode: string;
+  allowedAccounts?: readonly InvestAccountCode[];
+  productName: string;
+  ticker: string;
+  currentPrice: number;
+  avgBuyPrice?: number;
+  quantity: number;
+  assetTypeOverride?: 'AUTO' | '위험자산' | '안전자산';
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const allowed = params.allowedAccounts ?? INVEST_ACCOUNT_CODES;
+  if (
+    !isValidInvestAccount(params.accountCode) ||
+    !allowed.includes(params.accountCode)
+  ) {
+    return { success: false, message: '올바른 투자 계좌를 선택해 주세요.' };
+  }
+  const cleanTicker = params.ticker.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+  let finalName = params.productName.trim();
+  let finalPrice = Number(params.currentPrice) || 0;
+  const finalAvgBuyPrice = Math.max(0, Number(params.avgBuyPrice) || 0);
+  let priceUpdated = false;
+  // 상품명 또는 현재가가 비어 있을 때만 네이버증권 자동 조회
+  if (cleanTicker.length >= 5 && (!finalName || finalPrice <= 0)) {
+    const quote = await fetchNaverStockQuote(cleanTicker);
+    if (quote.success && quote.currentPrice > 0) {
+      if (finalPrice <= 0) finalPrice = quote.currentPrice;
+      if (!finalName) finalName = quote.stockName;
+      priceUpdated = true;
+    }
+  }
+  if (!finalName) {
+    return {
+      success: false,
+      message: '상품명을 입력하거나 종목코드 조회를 진행해 주세요.',
+    };
+  }
+  const qty = Number(params.quantity);
+  if (Number.isNaN(qty) || qty < 0) {
+    return { success: false, message: '현재수량을 0 이상으로 입력해 주세요.' };
+  }
+  if (finalPrice <= 0) {
+    return {
+      success: false,
+      message: '현재가를 입력하거나 올바른 종목코드를 입력해 주세요.',
+    };
+  }
+  const finalAssetType: '위험자산' | '안전자산' =
+    params.assetTypeOverride && params.assetTypeOverride !== 'AUTO'
+      ? params.assetTypeOverride
+      : classifyDcAssetType(finalName, false);
+  const acctLabel = ACCOUNT_LABEL_MAP[params.accountCode];
+  if (params.id && params.id > 0) {
+    const prevRows = await sql`
+      SELECT account_code FROM portfolio_holdings
+      WHERE id = ${params.id} AND is_cash = FALSE
+      LIMIT 1
+    `;
+    const prevCode = prevRows[0]?.account_code as string | undefined;
+    if (!prevCode || !isValidInvestAccount(prevCode) || !allowed.includes(prevCode)) {
+      return { success: false, message: '수정할 보유 종목을 찾을 수 없습니다.' };
+    }
+    await sql`
+      UPDATE portfolio_holdings
+      SET account_code = ${params.accountCode},
+          asset_type = ${finalAssetType},
+          product_name = ${finalName},
+          ticker = ${cleanTicker},
+          current_price = ${finalPrice},
+          avg_buy_price = ${finalAvgBuyPrice},
+          quantity = ${qty},
+          price_updated_at = CASE
+            WHEN ${priceUpdated} THEN CURRENT_TIMESTAMP
+            ELSE price_updated_at
+          END,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${params.id} AND is_cash = FALSE
+    `;
+    if (prevCode !== params.accountCode) {
+      await syncAccountBalance(prevCode);
+    }
+  } else {
+    const hasTickerPrice = cleanTicker.length >= 5 && finalPrice > 0;
+    await sql`
+      INSERT INTO portfolio_holdings (
+        account_code, asset_type, product_name, ticker,
+        current_price, avg_buy_price, quantity, is_cash, cash_amount_krw, price_updated_at
+      )
+      VALUES (
+        ${params.accountCode},
+        ${finalAssetType},
+        ${finalName},
+        ${cleanTicker},
+        ${finalPrice},
+        ${finalAvgBuyPrice},
+        ${qty},
+        FALSE,
+        0,
+        CASE WHEN ${priceUpdated || hasTickerPrice} THEN CURRENT_TIMESTAMP ELSE NULL END
+      )
+    `;
+  }
+  await syncAccountBalance(params.accountCode);
+  revalidatePath('/');
+  const priceNote = priceUpdated
+    ? ` (네이버 현재가 ${finalPrice.toLocaleString()}원 반영)`
+    : '';
+  return {
+    success: true,
+    message: params.id
+      ? `[${acctLabel} · ${finalName}] 보유 내역이 수정되었습니다.${priceNote}`
+      : `[${acctLabel} · ${finalName}] (${finalAssetType}) 종목이 저장되었습니다.${priceNote}`,
+  };
+}
+// 3. 계좌별 고정 '현금성 대기자산' 금액 저장
+export async function updateCashHoldingAction(
+  accountCode: string,
+  cashAmountKrw: number,
+  allowedAccounts?: readonly InvestAccountCode[]
+) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const allowed = allowedAccounts ?? INVEST_ACCOUNT_CODES;
+  if (!isValidInvestAccount(accountCode) || !allowed.includes(accountCode)) {
+    return { success: false, message: '올바른 계좌를 선택해 주세요.' };
+  }
+  const amount = Math.max(0, Math.round(Number(cashAmountKrw) || 0));
+  const acctLabel = ACCOUNT_LABEL_MAP[accountCode];
+  const existing = await sql`
+    SELECT id FROM portfolio_holdings
+    WHERE account_code = ${accountCode} AND is_cash = TRUE
+    LIMIT 1
+  `;
+  if (existing.length > 0) {
+    await sql`
+      UPDATE portfolio_holdings
+      SET cash_amount_krw = ${amount},
+          asset_type = '안전자산',
+          product_name = '현금성 대기자산',
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${existing[0].id}
+    `;
+  } else {
+    await sql`
+      INSERT INTO portfolio_holdings (
+        account_code, asset_type, product_name, ticker,
+        current_price, avg_buy_price, quantity, is_cash, cash_amount_krw
+      )
+      VALUES (${accountCode}, '안전자산', '현금성 대기자산', '', 1, 0, 0, TRUE, ${amount})
+    `;
+  }
+  await syncAccountBalance(accountCode);
+  revalidatePath('/');
+  return {
+    success: true,
+    message: `[${acctLabel}] 현금성 대기자산이 ${amount.toLocaleString()}원으로 저장되었습니다.`,
+  };
+}
+// 4. 보유 투자 종목 삭제 (고정 현금성 대기자산 행은 삭제 불가)
+export async function deleteHoldingAction(
+  holdingId: number,
+  allowedAccounts?: readonly InvestAccountCode[]
+) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const allowed = allowedAccounts ?? INVEST_ACCOUNT_CODES;
+  const rows = await sql`
+    SELECT account_code FROM portfolio_holdings
+    WHERE id = ${holdingId} AND is_cash = FALSE
+    LIMIT 1
+  `;
+  const code = rows[0]?.account_code as string | undefined;
+  if (!code || !isValidInvestAccount(code) || !allowed.includes(code)) {
+    return { success: false, message: '삭제할 보유 종목을 찾을 수 없습니다.' };
+  }
+  await sql`
+    DELETE FROM portfolio_holdings
+    WHERE id = ${holdingId} AND is_cash = FALSE
+  `;
+  await syncAccountBalance(code);
+  revalidatePath('/');
+  return { success: true, message: '선택한 투자 종목이 삭제되었습니다.' };
+}
+// 5. 대상 계좌(또는 전 계좌) 네이버증권 실시간 현재가 일괄 갱신
+export async function refreshHoldingPricesAction(
+  accountCodes?: readonly InvestAccountCode[]
+) {
+  if (!(await isAuthenticated())) {
+    return { success: false, updatedCount: 0, message: UNAUTH_MSG };
+  }
+  const targetAccounts =
+    accountCodes && accountCodes.length > 0 ? accountCodes : INVEST_ACCOUNT_CODES;
+  const targetSet = new Set<string>(targetAccounts);
+  const allHoldings = await sql`
+    SELECT id, account_code, ticker
+    FROM portfolio_holdings
+    WHERE is_cash = FALSE
+      AND ticker IS NOT NULL
+      AND TRIM(ticker) <> ''
+  `;
+  const holdings = allHoldings
+    .filter((row) => targetSet.has(String(row.account_code)))
+    .map((row) => ({
+      id: Number(row.id),
+      accountCode: String(row.account_code) as InvestAccountCode,
+      ticker: String(row.ticker).trim().toUpperCase(),
+    }));
+  if (holdings.length === 0) {
+    return {
+      success: true,
+      updatedCount: 0,
+      message: '종목코드가 등록된 투자 항목이 없습니다.',
+    };
+  }
+  const uniqueTickers = Array.from(new Set(holdings.map((h) => h.ticker)));
+  const quoteEntries = await Promise.all(
+    uniqueTickers.map(async (ticker) => {
+      const quote = await fetchNaverStockQuote(ticker);
+      return [ticker, quote] as const;
+    })
+  );
+  const quoteMap = new Map(quoteEntries);
+  const updatableHoldings = holdings
+    .map((h) => {
+      const quote = quoteMap.get(h.ticker);
+      return {
+        ...h,
+        newPrice: quote?.success && quote.currentPrice > 0 ? quote.currentPrice : 0,
+      };
+    })
+    .filter((h) => h.newPrice > 0);
+  if (updatableHoldings.length === 0) {
+    return {
+      success: true,
+      updatedCount: 0,
+      message: '네이버증권에서 시세를 가져오지 못했습니다. 종목코드를 확인해 주세요.',
+    };
+  }
+  await sql.transaction((tx) =>
+    updatableHoldings.map(
+      (item) => tx`
+        UPDATE portfolio_holdings
+        SET current_price = ${item.newPrice},
+            price_updated_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${item.id}
+      `
+    )
+  );
+  const affectedAccounts = Array.from(
+    new Set(updatableHoldings.map((item) => item.accountCode))
+  );
+  await Promise.all(affectedAccounts.map((code) => syncAccountBalance(code)));
+  revalidatePath('/');
+  return {
+    success: true,
+    updatedCount: updatableHoldings.length,
+    message: `네이버증권 실시간 시세 ${updatableHoldings.length}/${holdings.length}개 종목(${uniqueTickers.length}개 고유 종목코드)을 최신 현재가로 반영했습니다.`,
+  };
+}
+</file>
+
+<file path="src/app/actions/roadmap.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { getKstTodayDateStr } from '@/lib/dateUtils';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+export async function toggleMilestoneCompletedAction(params: {
+  id: number;
+  isCompleted: boolean;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, isCompleted } = params;
+  const todayKst = getKstTodayDateStr();
+  await sql`
+    UPDATE milestones
+    SET is_completed = ${isCompleted},
+        completed_at = CASE
+          WHEN ${isCompleted} THEN COALESCE(completed_at, ${todayKst}::date)
+          ELSE NULL
+        END
+    WHERE id = ${id}
+  `;
+  revalidatePath('/');
+  return {
+    success: true,
+    message: isCompleted
+      ? `선택한 마일스톤을 완료 처리했습니다. (${todayKst})`
+      : '선택한 마일스톤을 진행 예정 상태로 되돌렸습니다.',
+  };
+}
+// 2. 마일스톤 실적(완료일 · 실제 실행 금액 · 메모) 저장
+export async function saveMilestoneRecordAction(params: {
+  id: number;
+  isCompleted: boolean;
+  completedAt: string | null;
+  actualAmountKrw: number;
+  actualNote: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, isCompleted, completedAt, actualAmountKrw, actualNote } = params;
+  const safeDate =
+    completedAt && /^\d{4}-\d{2}-\d{2}$/.test(completedAt) ? completedAt : null;
+  const safeAmount = Math.max(0, Math.round(Number(actualAmountKrw) || 0));
+  const cleanNote = actualNote?.trim() || '';
+  await sql`
+    UPDATE milestones
+    SET is_completed = ${isCompleted},
+        completed_at = ${safeDate},
+        actual_amount_krw = ${safeAmount},
+        actual_note = ${cleanNote}
+    WHERE id = ${id}
+  `;
+  revalidatePath('/');
+  return {
+    success: true,
+    message: '마일스톤 실행 실적과 메모가 DB에 저장되었습니다.',
+  };
+}
+</file>
+
+<file path="src/app/actions/snapshot.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import { captureCurrentAssetSnapshot } from '@/lib/snapshotUtils';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+export async function captureAssetSnapshotAction(note?: string) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  try {
+    const saved = await captureCurrentAssetSnapshot({
+      note,
+      source: 'manual',
+    });
+    revalidatePath('/');
+    return {
+      success: true,
+      message: `${saved.snapshotYm} 순자산 스냅샷(총 ${saved.grandTotal.toLocaleString()}원)이 DB에 저장되었습니다.`,
+    };
+  } catch {
+    return {
+      success: false,
+      message:
+        '스냅샷 저장 중 오류가 발생했습니다. asset_snapshots 테이블 생성 여부를 확인해 주세요.',
+    };
+  }
+}
+export async function deleteAssetSnapshotAction(snapshotId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  await sql`
+    DELETE FROM asset_snapshots
+    WHERE id = ${snapshotId}
+  `;
+  revalidatePath('/');
+  return {
+    success: true,
+    message: '선택한 월별 자산 스냅샷 기록을 삭제했습니다.',
+  };
+}
+</file>
+
+<file path="src/app/actions/spousePension.ts">
+'use server';
+import { revalidatePath } from 'next/cache';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import {
+  KTC_BASE_UNITS,
+  KTC_MAX_UNITS,
+  KTC_UNIT_PRICE_KRW,
+} from '@/lib/spousePensionUtils';
+const UNAUTH_MSG =
+  '보안 인증이 필요합니다. 화면을 새로고침해 PIN을 다시 입력해 주세요.';
+async function recalculateAddedUnits() {
+  const rows = await sql`
+    SELECT id, total_units, added_units, monthly_amount_krw
+    FROM spouse_unit_changes
+    ORDER BY effective_ym ASC, id ASC
+  `;
+  let prevUnits = KTC_BASE_UNITS;
+  const updates: {
+    id: number;
+    addedUnits: number;
+    monthlyAmountKrw: number;
+  }[] = [];
+  for (const row of rows) {
+    const id = Number(row.id);
+    const totalUnits = Number(row.total_units);
+    const nextAddedUnits = totalUnits - prevUnits;
+    const nextMonthlyAmountKrw = totalUnits * KTC_UNIT_PRICE_KRW;
+    if (
+      Number(row.added_units) !== nextAddedUnits ||
+      Number(row.monthly_amount_krw) !== nextMonthlyAmountKrw
+    ) {
+      updates.push({
+        id,
+        addedUnits: nextAddedUnits,
+        monthlyAmountKrw: nextMonthlyAmountKrw,
+      });
+    }
+    prevUnits = totalUnits;
+  }
+  if (updates.length > 0) {
+    await sql.transaction((tx) =>
+      updates.map(
+        (u) => tx`
+          UPDATE spouse_unit_changes
+          SET added_units = ${u.addedUnits},
+              monthly_amount_krw = ${u.monthlyAmountKrw},
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ${u.id}
+        `
+      )
+    );
+  }
+}
+// 1. 배우자 교직원공제회 장기저축 구좌 증설(변경) 등록 및 수정
+export async function saveSpouseUnitChangeAction(params: {
+  id?: number;
+  effectiveYm: string;
+  totalUnits: number;
+  memo?: string;
+}) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  const { id, effectiveYm, totalUnits, memo } = params;
+  if (!/^\d{4}-\d{2}$/.test(effectiveYm)) {
+    return {
+      success: false,
+      message: '적용 연월 형식을 YYYY-MM으로 입력해 주세요.',
+    };
+  }
+  if (effectiveYm < '2026-11') {
+    return {
+      success: false,
+      message:
+        '2026년 10월(2,100구좌)까지는 기납부 확정 기준이므로 2026-11 이후 연월부터 입력해 주세요.',
+    };
+  }
+  const cleanUnits = Math.round(Number(totalUnits));
+  if (
+    !Number.isFinite(cleanUnits) ||
+    cleanUnits < 1 ||
+    cleanUnits > KTC_MAX_UNITS
+  ) {
+    return {
+      success: false,
+      message: `변경 후 총 구좌수는 1구좌 이상 최대 ${KTC_MAX_UNITS.toLocaleString()}구좌 이하로 입력해 주세요.`,
+    };
+  }
+  const monthlyAmountKrw = cleanUnits * KTC_UNIT_PRICE_KRW;
+  const cleanMemo =
+    memo?.trim() ||
+    `${effectiveYm} 장기저축 ${cleanUnits.toLocaleString()}구좌 적용 (월 ${monthlyAmountKrw.toLocaleString()}원)`;
+  if (id && id > 0) {
+    const dup = await sql`
+      SELECT id FROM spouse_unit_changes
+      WHERE effective_ym = ${effectiveYm} AND id <> ${id}
+      LIMIT 1
+    `;
+    if (dup.length > 0) {
+      return {
+        success: false,
+        message: `${effectiveYm} 적용 내역이 이미 등록되어 있습니다. 해당 연월 행을 직접 수정해 주세요.`,
+      };
+    }
+    await sql`
+      UPDATE spouse_unit_changes
+      SET effective_ym = ${effectiveYm},
+          total_units = ${cleanUnits},
+          monthly_amount_krw = ${monthlyAmountKrw},
+          memo = ${cleanMemo},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${id}
+    `;
+  } else {
+    await sql`
+      INSERT INTO spouse_unit_changes (
+        effective_ym, total_units, added_units, monthly_amount_krw, memo
+      )
+      VALUES (${effectiveYm}, ${cleanUnits}, 0, ${monthlyAmountKrw}, ${cleanMemo})
+      ON CONFLICT (effective_ym)
+      DO UPDATE SET
+        total_units = EXCLUDED.total_units,
+        monthly_amount_krw = EXCLUDED.monthly_amount_krw,
+        memo = EXCLUDED.memo,
+        updated_at = CURRENT_TIMESTAMP
+    `;
+  }
+  await recalculateAddedUnits();
+  revalidatePath('/');
+  return {
+    success: true,
+    message: id
+      ? `${effectiveYm} 장기저축 구좌 내역이 ${cleanUnits.toLocaleString()}구좌(월 ${monthlyAmountKrw.toLocaleString()}원)로 수정되었습니다.`
+      : `${effectiveYm}부터 ${cleanUnits.toLocaleString()}구좌(월 ${monthlyAmountKrw.toLocaleString()}원) 증설 내역이 DB에 저장되었습니다.`,
+  };
+}
+// 2. 구좌 증설 이력 삭제
+export async function deleteSpouseUnitChangeAction(changeId: number) {
+  if (!(await isAuthenticated())) {
+    return { success: false, message: UNAUTH_MSG };
+  }
+  await sql`
+    DELETE FROM spouse_unit_changes
+    WHERE id = ${changeId}
+  `;
+  await recalculateAddedUnits();
+  revalidatePath('/');
+  return {
+    success: true,
+    message: '선택한 구좌 증설 내역이 삭제되고 연금 예상액이 재계산되었습니다.',
+  };
+}
+</file>
+
+<file path="src/app/api/cron/check-policy/route.ts">
+import { NextResponse } from 'next/server';
+import { runPolicyDetection } from '@/lib/policyDetector';
+import { captureCurrentAssetSnapshot } from '@/lib/snapshotUtils';
+export async function GET(request: Request) {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  const authHeader = request.headers.get('authorization');
+  if (!cronSecret) {
+    return NextResponse.json(
+      { error: 'CRON_SECRET 환경변수가 설정되지 않았습니다.' },
+      { status: 500 }
+    );
+  }
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const [policyResult, snapshotResult] = await Promise.all([
+    runPolicyDetection(),
+    captureCurrentAssetSnapshot({ source: 'cron' })
+      .then((data) => ({ success: true, ...data }))
+      .catch(() => ({
+        success: false,
+        message: '월별 스냅샷 자동 저장 실패',
+      })),
+  ]);
+  return NextResponse.json({
+    ...policyResult,
+    snapshot: snapshotResult,
+  });
+}
+</file>
+
+<file path="src/app/error.tsx">
+'use client';
+import React, { useEffect } from 'react';
+import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
+export default function GlobalError({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  useEffect(() => {
+    console.error('retire-plan runtime error:', error);
+  }, [error]);
+  return (
+    <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-lg p-6 md:p-7 space-y-5 text-center">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+          <AlertTriangle className="w-6 h-6" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-bold text-slate-900">
+            일시적인 연결 오류가 발생했습니다
+          </h1>
+          <p className="text-xs md:text-sm text-slate-600 leading-relaxed">
+            데이터베이스(Neon) 절전 해제 지연이나 일시적인 네트워크 오류일 수 있습니다. 잠시 후 다시 시도해 주세요.
+          </p>
+          {error.digest && (
+            <p className="text-[11px] font-mono text-slate-400 pt-1">
+              오류 코드: {error.digest}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center justify-center gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={() => reset()}
+            className="px-4 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>다시 시도</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 h-10 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>전체 새로고침</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/loading.tsx">
+export default function Loading() {
+  return (
+    <div className="min-h-screen bg-[#f4f6f9] pb-28 animate-pulse">
+      <header className="border-b border-slate-200 bg-white px-4 py-3.5 md:px-8">
+        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+          <div className="space-y-2">
+            <div className="h-4 w-56 bg-slate-200 rounded-full" />
+            <div className="h-6 w-72 bg-slate-200 rounded-lg" />
+          </div>
+          <div className="h-9 w-36 bg-slate-200 rounded-xl" />
+        </div>
+      </header>
+      <main className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+          <div className="space-y-2">
+            <div className="h-4 w-48 bg-slate-200 rounded" />
+            <div className="h-7 w-80 bg-slate-200 rounded" />
+            <div className="h-4 w-full max-w-xl bg-slate-100 rounded" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="h-24 bg-slate-100 rounded-xl" />
+            <div className="h-24 bg-slate-100 rounded-xl" />
+            <div className="h-24 bg-slate-100 rounded-xl" />
+            <div className="h-24 bg-slate-100 rounded-xl" />
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <div className="h-5 w-64 bg-slate-200 rounded" />
+          <div className="h-44 bg-slate-100 rounded-xl" />
+        </div>
+      </main>
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-2 py-2">
+        <div className="max-w-6xl mx-auto grid grid-cols-7 gap-2">
+          {Array.from({ length: 7 }).map((_, idx) => (
+            <div key={idx} className="h-12 bg-slate-100 rounded-xl" />
+          ))}
+        </div>
+      </nav>
+    </div>
+  );
+}
+</file>
+
+<file path="src/app/manifest.ts">
+import type { MetadataRoute } from 'next';
+export default function manifest(): MetadataRoute.Manifest {
+  return {
+    name: 'retire-plan · 연금 & 학자금 통합 관리',
+    short_name: '연금플랜',
+    description:
+      '국민연금 · 신한 DC 퇴직연금 · 미래에셋 개인연금 · 중개형 ISA 통합 관리 대시보드',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#f4f6f9',
+    theme_color: '#1d4ed8',
+    lang: 'ko',
+    icons: [
+      {
+        src: '/icon.svg',
+        sizes: 'any',
+        type: 'image/svg+xml',
+        purpose: 'any',
+      },
+      {
+        src: '/icon.svg',
+        sizes: 'any',
+        type: 'image/svg+xml',
+        purpose: 'maskable',
+      },
+    ],
+  };
+}
+</file>
+
+<file path="src/app/globals.css">
+@import "tailwindcss";
+:root {
+  --background: #f4f6f9;
+  --foreground: #0f172a;
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+}
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+</file>
+
+<file path="src/app/layout.tsx">
+import type { Metadata, Viewport } from 'next';
+import { Geist, Geist_Mono } from 'next/font/google';
+import './globals.css';
+const geistSans = Geist({
+  variable: '--font-geist-sans',
+  subsets: ['latin'],
+});
+const geistMono = Geist_Mono({
+  variable: '--font-geist-mono',
+  subsets: ['latin'],
+});
+export const viewport: Viewport = {
+  themeColor: '#1d4ed8',
+  width: 'device-width',
+  initialScale: 1,
+};
+export const metadata: Metadata = {
+  title: 'retire-plan | 만 65세 월 300만 원 연금 & 학자금 통합 관리',
+  description:
+    '국민연금, 신한은행 DC 퇴직연금, 미래에셋 개인연금, 중개형 ISA, 배우자 사학연금 통합 관리 시스템',
+  icons: {
+    icon: '/icon.svg',
+  },
+};
+export default function RootLayout({ children }: LayoutProps<'/'>) {
+  return (
+    <html
+      lang="ko"
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
+      <body className="min-h-full flex flex-col bg-[#f4f6f9] text-slate-900">
+        {children}
+      </body>
+    </html>
+  );
+}
+</file>
+
+<file path="src/app/page.tsx">
+import { connection } from 'next/server';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import PinGate from '@/components/PinGate';
+import DashboardShell from '@/components/DashboardShell';
+import {
+  AccountRow,
+  TransactionRow,
+  MilestoneRow,
+  PolicyRuleRow,
+  PolicyProposalRow,
+  PortfolioHoldingRow,
+  IsaCycleRow,
+  SpouseUnitChangeRow,
+  AssetSnapshotRow,
+} from '@/types/pension';
+export const instant = false;
+export default async function HomePage() {
+  await connection();
+  const isCookieAuthenticated = await isAuthenticated();
+  if (!isCookieAuthenticated) {
+    return <PinGate initialUnlocked={false}>{null}</PinGate>;
+  }
+  const [
+    accounts,
+    allTransactionsRaw,
+    allHoldingsRaw,
+    isaCycles,
+    milestones,
+    policyRules,
+    policyProposals,
+    spouseUnitChanges,
+    assetSnapshots,
+  ] = await Promise.all([
+    sql`SELECT * FROM accounts ORDER BY id ASC`,
+    sql`
+      SELECT id, account_code, to_char(tx_date, 'YYYY-MM-DD') AS tx_date, tx_type, tax_tag, amount_krw, memo
+      FROM transactions
+      ORDER BY tx_date DESC, id DESC
+    `,
+    sql`
+      SELECT * FROM portfolio_holdings
+      ORDER BY is_cash ASC, account_code ASC, id ASC
+    `,
+    sql`
+      SELECT
+        id,
+        cycle_no,
+        account_name,
+        isa_type,
+        to_char(open_date, 'YYYY-MM-DD') AS open_date,
+        to_char(maturity_date, 'YYYY-MM-DD') AS maturity_date,
+        status,
+        extended_count,
+        CASE WHEN closed_date IS NOT NULL THEN to_char(closed_date, 'YYYY-MM-DD') ELSE NULL END AS closed_date,
+        transfer_to_pension_krw,
+        memo
+      FROM isa_cycles
+      ORDER BY cycle_no DESC, id DESC
+    `,
+    sql`
+      SELECT
+        id,
+        step_no,
+        target_period,
+        title,
+        detail,
+        target_amount_krw,
+        is_completed,
+        CASE WHEN completed_at IS NOT NULL THEN to_char(completed_at, 'YYYY-MM-DD') ELSE NULL END AS completed_at,
+        actual_amount_krw,
+        actual_note
+      FROM milestones
+      ORDER BY step_no ASC
+    `,
+    sql`SELECT * FROM policy_rules ORDER BY category ASC, rule_key ASC, effective_year DESC`,
+    sql`SELECT * FROM policy_proposals ORDER BY detected_at DESC`,
+    sql`
+      SELECT id, effective_ym, total_units, added_units, monthly_amount_krw, memo
+      FROM spouse_unit_changes
+      ORDER BY effective_ym DESC, id DESC
+    `,
+    sql`
+      SELECT
+        id,
+        snapshot_ym,
+        nps_principal_krw,
+        dc_eval_krw,
+        personal_eval_krw,
+        emergency_eval_krw,
+        invest_principal_krw,
+        invest_eval_krw,
+        grand_total_krw,
+        note
+      FROM asset_snapshots
+      ORDER BY snapshot_ym DESC, id DESC
+    `,
+  ]);
+  const allTransactions = allTransactionsRaw as unknown as TransactionRow[];
+  const allHoldings = allHoldingsRaw as unknown as PortfolioHoldingRow[];
+  const npsTransactions: TransactionRow[] = [];
+  const dcTransactions: TransactionRow[] = [];
+  const personalTransactions: TransactionRow[] = [];
+  const emergencyTransactions: TransactionRow[] = [];
+  for (const tx of allTransactions) {
+    if (tx.account_code === 'NPS_MAIN') {
+      npsTransactions.push(tx);
+    } else if (tx.account_code === 'DC_SHINHAN') {
+      dcTransactions.push(tx);
+    } else if (
+      tx.account_code === 'PENSION_SAVINGS_1' ||
+      tx.account_code === 'IRP_PERSONAL'
+    ) {
+      personalTransactions.push(tx);
+    } else if (
+      tx.account_code === 'ISA_MIRAE' ||
+      tx.account_code === 'PENSION_SAVINGS_2'
+    ) {
+      emergencyTransactions.push(tx);
+    }
+  }
+  const dcHoldings: PortfolioHoldingRow[] = [];
+  const personalHoldings: PortfolioHoldingRow[] = [];
+  const emergencyHoldings: PortfolioHoldingRow[] = [];
+  for (const holding of allHoldings) {
+    if (holding.account_code === 'DC_SHINHAN') {
+      dcHoldings.push(holding);
+    } else if (
+      holding.account_code === 'PENSION_SAVINGS_1' ||
+      holding.account_code === 'IRP_PERSONAL'
+    ) {
+      personalHoldings.push(holding);
+    } else if (
+      holding.account_code === 'ISA_MIRAE' ||
+      holding.account_code === 'PENSION_SAVINGS_2'
+    ) {
+      emergencyHoldings.push(holding);
+    }
+  }
+  return (
+    <PinGate initialUnlocked={true}>
+      <DashboardShell
+        accounts={accounts as unknown as AccountRow[]}
+        npsTransactions={npsTransactions}
+        dcTransactions={dcTransactions}
+        dcHoldings={dcHoldings}
+        personalTransactions={personalTransactions}
+        personalHoldings={personalHoldings}
+        emergencyTransactions={emergencyTransactions}
+        emergencyHoldings={emergencyHoldings}
+        isaCycles={isaCycles as unknown as IsaCycleRow[]}
+        milestones={milestones as unknown as MilestoneRow[]}
+        policyRules={policyRules as unknown as PolicyRuleRow[]}
+        policyProposals={policyProposals as unknown as PolicyProposalRow[]}
+        spouseUnitChanges={spouseUnitChanges as unknown as SpouseUnitChangeRow[]}
+        assetSnapshots={assetSnapshots as unknown as AssetSnapshotRow[]}
+      />
+    </PinGate>
+  );
+}
+</file>
+
+</files>

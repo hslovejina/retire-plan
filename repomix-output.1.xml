@@ -1,0 +1,239 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+The content has been processed where comments have been removed, empty lines have been removed.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Code comments have been removed from supported file types
+- Empty lines have been removed from all files
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+public/
+  icon.svg
+.gitignore
+AGENTS.md
+eslint.config.mjs
+next.config.ts
+package.json
+README.md
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="public/icon.svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#0f766e" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <text x="256" y="114" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="60" letter-spacing="2" fill="#ffffff">
+    HS <tspan fill="#fda4af">♥</tspan> JA
+  </text>
+  <path d="M128 352 L204 278 L264 316 L384 196" fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M316 196 L384 196 L384 264" fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="128" cy="352" r="17" fill="#a7f3d0" />
+  <circle cx="204" cy="278" r="17" fill="#a7f3d0" />
+  <circle cx="264" cy="316" r="17" fill="#a7f3d0" />
+  <text x="256" y="446" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="52" letter-spacing="2" fill="#e0f2fe">RETIRE</text>
+</svg>
+</file>
+
+<file path=".gitignore">
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+</file>
+
+<file path="AGENTS.md">
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+</file>
+
+<file path="eslint.config.mjs">
+import { defineConfig, globalIgnores } from "eslint/config";
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTs from "eslint-config-next/typescript";
+const eslintConfig = defineConfig([
+  ...nextVitals,
+  ...nextTs,
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+  ]),
+]);
+export default eslintConfig;
+</file>
+
+<file path="next.config.ts">
+import type { NextConfig } from "next";
+const nextConfig: NextConfig = {
+  cacheComponents: true,
+  partialPrefetching: true,
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+};
+export default nextConfig;
+</file>
+
+<file path="package.json">
+{
+  "name": "retire-plan",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.1",
+    "lucide-react": "^1.74.0",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}
+</file>
+
+<file path="README.md">
+# retire-plan
+
+국민연금 · DC형 퇴직연금 · 개인연금(연금저축1·IRP) · 비상금/학자금(중개형 ISA·연금저축2) · 배우자 연금(사학연금·교직원공제회)을 통합 관리하는 개인 노후 재무 대시보드입니다.
+
+## 주요 기능
+
+- **1. 총연금:** 6대 계좌 자산 통합 집계, 3층 연금 + 부부 합산 시뮬레이터, 전 계좌 실시간 시세 일괄 갱신, CSV 백업
+- **2. 국민연금:** 월별 납입(50:50)·추납 실적 원장, 연기연금(최대 3년) 비교
+- **3. 퇴직연금(DC):** 네이버증권 실시간 시세 연동 포트폴리오, 70% 위험자산 한도 점검, 퇴직소득세 감면·분할수령 시뮬레이터
+- **4. 개인연금:** 연금저축1·개인형 IRP 통합 원장, 당해연도 세액공제 한도 트래커, 배당전환 수급 시뮬레이터
+- **5. 비상금:** 중개형 ISA 생애주기(만기 연장·신규 개설·원장 자동 전환), 연금저축2 학자금 무세금 인출 시뮬레이터
+- **6. 로드맵:** 8단계 마스터 실행 체크리스트 및 실적 기록
+- **7. 배우자:** 사학연금·교직원공제회 30년 분할급여 및 월별 구좌 증설 원장
+- **정책 자동 감지:** 매월 1일 Vercel Cron 및 수동 점검으로 연금·세법 개정안 감지 및 원클릭 승인/롤백
+
+## 기술 스택
+
+- Next.js 16 (App Router / Server Actions) · React 19 · TypeScript · Tailwind CSS 4
+- Neon PostgreSQL (`@neondatabase/serverless`) · Vercel
+
+## 필수 환경변수 (`.env.local` / Vercel)
+
+- `DATABASE_URL`: Neon PostgreSQL 연결 문자열
+- `APP_PIN_CODE`: 6자리 접속 보안 PIN (프로덕션 필수)
+- `AUTH_SESSION_SECRET`: PIN 세션 쿠키 서명 키
+- `GEMINI_API_KEY`: 정책 자동 감지 분석용 API 키
+- `CRON_SECRET`: `/api/cron/check-policy` 호출 인증 토큰
+
+## 실행 및 빌드
+
+```bash
+npm run dev
+npm run lint
+npm run build
+```
+</file>
+
+</files>

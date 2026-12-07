@@ -1,0 +1,2202 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+The content has been processed where comments have been removed, empty lines have been removed.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Code comments have been removed from supported file types
+- Empty lines have been removed from all files
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  components/
+    total/
+      AssetSnapshotTracker.tsx
+      CoupleCashflowChart.tsx
+      DividendInterestReport.tsx
+      RetirementTaxHealthPanel.tsx
+      SmartCheckBanner.tsx
+      StressTestPanel.tsx
+      UnifiedHoldingsCard.tsx
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/components/total/AssetSnapshotTracker.tsx">
+'use client';
+import React, { useState, useMemo } from 'react';
+import {
+  Camera,
+  TrendingUp,
+  Trash2,
+  Calendar,
+} from 'lucide-react';
+import { AssetSnapshotRow } from '@/types/pension';
+import {
+  captureAssetSnapshotAction,
+  deleteAssetSnapshotAction,
+} from '@/app/actions/snapshot';
+import { useUiFeedback } from '@/components/common/UiFeedbackProvider';
+import { formatEokMan } from '@/lib/txUtils';
+interface AssetSnapshotTrackerProps {
+  snapshots: AssetSnapshotRow[];
+  currentGrandTotal: number;
+  currentInvestEval: number;
+  projected2044InvestCorpus: number;
+}
+export default function AssetSnapshotTracker({
+  snapshots,
+  currentGrandTotal,
+  currentInvestEval,
+  projected2044InvestCorpus,
+}: AssetSnapshotTrackerProps) {
+  const { showToast, confirmDelete } = useUiFeedback();
+  const [noteInput, setNoteInput] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
+  const chronological = useMemo(
+    () =>
+      [...snapshots].sort((a, b) =>
+        a.snapshot_ym.localeCompare(b.snapshot_ym)
+      ),
+    [snapshots]
+  );
+  const [selectedYm, setSelectedYm] = useState<string | null>(null);
+  const targetProgressPct =
+    projected2044InvestCorpus > 0
+      ? Math.min(100, (currentInvestEval / projected2044InvestCorpus) * 100)
+      : 0;
+  const handleCaptureNow = async () => {
+    if (isBusy) return;
+    setIsBusy(true);
+    try {
+      const res = await captureAssetSnapshotAction(noteInput);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) setNoteInput('');
+    } catch {
+      showToast('스냅샷 저장 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+  const handleDelete = async (row: AssetSnapshotRow) => {
+    if (isBusy) return;
+    const confirmed = await confirmDelete({
+      title: '월별 자산 스냅샷을 삭제할까요?',
+      description: `${row.snapshot_ym} 기록 (총 자산 ${Number(
+        row.grand_total_krw
+      ).toLocaleString()}원)을 DB에서 영구 삭제합니다.`,
+      confirmLabel: '스냅샷 삭제',
+    });
+    if (!confirmed) return;
+    setIsBusy(true);
+    try {
+      const res = await deleteAssetSnapshotAction(row.id);
+      showToast(res.message, res.success ? 'success' : 'error');
+    } catch {
+      showToast('스냅샷 삭제 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+  const chart = useMemo(() => {
+    if (chronological.length < 2) return null;
+    const svgW = 860;
+    const svgH = 220;
+    const padL = 62;
+    const padR = 24;
+    const padT = 18;
+    const padB = 30;
+    const plotW = svgW - padL - padR;
+    const plotH = svgH - padT - padB;
+    const maxValRaw = chronological.reduce(
+      (m, r) => Math.max(m, Number(r.grand_total_krw || 0)),
+      0
+    );
+    const maxVal = Math.max(
+      10000000,
+      Math.ceil((maxValRaw * 1.1) / 10000000) * 10000000
+    );
+    const stepX = plotW / (chronological.length - 1);
+    const toY = (val: number) => padT + plotH * (1 - val / maxVal);
+    const points = chronological.map((row, idx) => {
+      const grand = Number(row.grand_total_krw || 0);
+      const investEval = Number(row.invest_eval_krw || 0);
+      const investPrincipal = Number(row.invest_principal_krw || 0);
+      const x = padL + idx * stepX;
+      return {
+        row,
+        x,
+        grand,
+        investEval,
+        investPrincipal,
+        yGrand: toY(grand),
+        yInvest: toY(investEval),
+        yPrincipal: toY(investPrincipal),
+      };
+    });
+    const grandPath = points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.yGrand}`)
+      .join(' ');
+    const investPath = points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.yInvest}`)
+      .join(' ');
+    const principalPath = points
+      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.yPrincipal}`)
+      .join(' ');
+    const areaPath = `${grandPath} L ${points[points.length - 1].x} ${
+      padT + plotH
+    } L ${points[0].x} ${padT + plotH} Z`;
+    const yTicks = [0, 0.5, 1].map((r) => ({
+      val: Math.round(maxVal * r),
+      y: padT + plotH * (1 - r),
+    }));
+    return {
+      svgW,
+      svgH,
+      padL,
+      padR,
+      points,
+      grandPath,
+      investPath,
+      principalPath,
+      areaPath,
+      yTicks,
+    };
+  }, [chronological]);
+  const activePoint =
+    chart?.points.find((p) => p.row.snapshot_ym === selectedYm) ||
+    chart?.points[chart.points.length - 1] ||
+    null;
+  return (
+    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-blue-700">
+            <TrendingUp className="w-4 h-4" />
+            <span>월별 순자산 스냅샷 & 2044년 목표 궤적 추적 (매월 1일 Cron 자동 기록)</span>
+          </div>
+          <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+            누적 노후·비상 자산 성장 곡선 ({snapshots.length}개월 기록됨)
+          </h3>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="스냅샷 메모 (선택)"
+            className="h-9 w-44 px-3 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleCaptureNow}
+            disabled={isBusy}
+            className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>
+              {isBusy ? '저장 중...' : '이번 달 스냅샷 저장'}
+            </span>
+          </button>
+        </div>
+      </div>
+      {}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold tabular-nums">
+          <span className="text-slate-700">
+            2044년 정년 예상 금융자산(DC+개인연금) 대비 현재 금융자산 달성률
+          </span>
+          <span className="text-blue-800">
+            {formatEokMan(currentInvestEval)} /{' '}
+            {formatEokMan(projected2044InvestCorpus)} (
+            {targetProgressPct.toFixed(1)}%)
+          </span>
+        </div>
+        <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+          <div
+            className="h-full bg-blue-600 transition-all duration-300"
+            style={{ width: `${targetProgressPct}%` }}
+          />
+        </div>
+        <div className="text-[11px] text-slate-500 tabular-nums">
+          현재 실시간 총 자산(국민연금 포함):{' '}
+          <strong className="text-slate-800">
+            {currentGrandTotal.toLocaleString()}원
+          </strong>{' '}
+          · 같은 달에 다시 저장하면 해당 월 기록이 최신 시세로 덮어쓰기 됩니다.
+        </div>
+      </div>
+      {}
+      {chart && activePoint ? (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-blue-50/60 border border-blue-200 rounded-xl px-3.5 py-2 tabular-nums">
+            <span className="font-bold text-blue-900 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5" />
+              {activePoint.row.snapshot_ym} 기준
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-slate-700">
+              <span>
+                총 자산:{' '}
+                <strong className="text-blue-900">
+                  {activePoint.grand.toLocaleString()}원
+                </strong>
+              </span>
+              <span>
+                금융 평가액:{' '}
+                <strong className="text-emerald-700">
+                  {activePoint.investEval.toLocaleString()}원
+                </strong>
+              </span>
+              <span>
+                금융 원금:{' '}
+                <strong className="text-slate-800">
+                  {activePoint.investPrincipal.toLocaleString()}원
+                </strong>
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${chart.svgW} ${chart.svgH}`}
+              className="w-full min-w-[600px] h-auto select-none"
+              role="img"
+              aria-label="월별 순자산 성장 곡선"
+            >
+              {chart.yTicks.map((t) => (
+                <g key={t.val}>
+                  <line
+                    x1={chart.padL}
+                    x2={chart.svgW - chart.padR}
+                    y1={t.y}
+                    y2={t.y}
+                    stroke="#e2e8f0"
+                    strokeDasharray={t.val === 0 ? undefined : '3 3'}
+                  />
+                  <text
+                    x={chart.padL - 8}
+                    y={t.y + 4}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="#64748b"
+                  >
+                    {t.val === 0 ? '0' : formatEokMan(t.val)}
+                  </text>
+                </g>
+              ))}
+              <path d={chart.areaPath} fill="#dbeafe" opacity={0.45} />
+              <path
+                d={chart.grandPath}
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth={2.5}
+              />
+              <path
+                d={chart.investPath}
+                fill="none"
+                stroke="#10b981"
+                strokeWidth={2}
+              />
+              <path
+                d={chart.principalPath}
+                fill="none"
+                stroke="#64748b"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+              />
+              {chart.points.map((p, idx) => {
+                const isActive = p.row.snapshot_ym === activePoint.row.snapshot_ym;
+                const showLabel =
+                  chart.points.length <= 12 ||
+                  idx === 0 ||
+                  idx === chart.points.length - 1 ||
+                  idx % Math.ceil(chart.points.length / 8) === 0;
+                return (
+                  <g
+                    key={p.row.snapshot_ym}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setSelectedYm(p.row.snapshot_ym)}
+                    onClick={() => setSelectedYm(p.row.snapshot_ym)}
+                  >
+                    <circle
+                      cx={p.x}
+                      cy={p.yGrand}
+                      r={isActive ? 5 : 3.5}
+                      fill={isActive ? '#1d4ed8' : '#2563eb'}
+                      stroke="#ffffff"
+                      strokeWidth={1.5}
+                    />
+                    <circle
+                      cx={p.x}
+                      cy={p.yInvest}
+                      r={isActive ? 4 : 2.8}
+                      fill="#10b981"
+                    />
+                    {showLabel && (
+                      <text
+                        x={p.x}
+                        y={chart.svgH - 8}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fill={isActive ? '#1d4ed8' : '#64748b'}
+                        fontWeight={isActive ? '700' : '500'}
+                      >
+                        {p.row.snapshot_ym.slice(2)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-[11px] font-semibold text-slate-600">
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-0.5 bg-blue-600 inline-block" />총 누적 자산
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-0.5 bg-emerald-500 inline-block" />
+              금융자산 평가액
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-0.5 border-t-2 border-dashed border-slate-500 inline-block" />
+              금융자산 납입원금
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-5 text-center text-xs text-slate-600">
+          {snapshots.length === 0
+            ? '아직 저장된 월별 스냅샷이 없습니다. 우측 상단 [이번 달 스냅샷 저장]을 눌러 첫 번째 기준점을 기록해 보세요.'
+            : '1개월 스냅샷이 기록되었습니다. 다음 달 기록이 추가(2개월 이상)되면 순자산 성장 곡선 차트가 자동으로 표시됩니다.'}
+        </div>
+      )}
+      {}
+      {snapshots.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+              <tr>
+                <th className="py-2.5 px-3 whitespace-nowrap">기준 연월</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">총 누적 자산</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">전월 대비</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">금융 평가액 (수익률)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">DC / 개인 / 비상</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">메모</th>
+                <th className="py-2.5 px-3 text-center whitespace-nowrap">삭제</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/80 bg-white">
+              {snapshots.slice(0, 12).map((row, idx) => {
+                const grand = Number(row.grand_total_krw || 0);
+                const investEval = Number(row.invest_eval_krw || 0);
+                const investPrin = Number(row.invest_principal_krw || 0);
+                const retPct =
+                  investPrin > 0
+                    ? ((investEval - investPrin) / investPrin) * 100
+                    : 0;
+                const prevRow = snapshots[idx + 1];
+                const momDiff = prevRow
+                  ? grand - Number(prevRow.grand_total_krw || 0)
+                  : null;
+                return (
+                  <tr key={row.id} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3 font-mono font-bold text-blue-800 whitespace-nowrap">
+                      {row.snapshot_ym}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      {grand.toLocaleString()}원
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                      {momDiff !== null ? (
+                        <span
+                          className={
+                            momDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }
+                        >
+                          {momDiff >= 0 ? '+' : ''}
+                          {momDiff.toLocaleString()}원
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                      <span className="font-semibold text-slate-800">
+                        {investEval.toLocaleString()}원
+                      </span>
+                      {investPrin > 0 && (
+                        <span
+                          className={`ml-1.5 font-bold ${
+                            retPct >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          ({retPct >= 0 ? '+' : ''}
+                          {retPct.toFixed(1)}%)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                      {Math.round(Number(row.dc_eval_krw || 0) / 10000)}만 /{' '}
+                      {Math.round(Number(row.personal_eval_krw || 0) / 10000)}만 /{' '}
+                      {Math.round(Number(row.emergency_eval_krw || 0) / 10000)}만
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600 min-w-[140px]">
+                      {row.note || '-'}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(row)}
+                        disabled={isBusy}
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer disabled:opacity-50"
+                        title="스냅샷 삭제"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/CoupleCashflowChart.tsx">
+'use client';
+import React, { useState, useMemo } from 'react';
+import { BarChart3, CalendarRange } from 'lucide-react';
+import {
+  SpouseScenarioSimulation,
+  ReinvestMode,
+  formatYmDot,
+} from '@/lib/spousePensionUtils';
+interface CoupleCashflowChartProps {
+  npsMonthlyReal: number;
+  npsDelayYears: number;
+  dcMonthlyReal: number;
+  dcPayoutYears: number;
+  personalMonthlyReal: number;
+  activeSpouseSim: SpouseScenarioSimulation;
+  spouseReinvestMode: ReinvestMode;
+}
+interface TimelinePoint {
+  year: number;
+  age: number;
+  myNps: number;
+  myDc: number;
+  myPersonal: number;
+  spouseTps: number;
+  spouseKtc: number;
+  spouseReinvest: number;
+  myTotal: number;
+  spouseTotal: number;
+  grandTotal: number;
+  eventTag?: string;
+}
+export default function CoupleCashflowChart({
+  npsMonthlyReal,
+  npsDelayYears,
+  dcMonthlyReal,
+  dcPayoutYears,
+  personalMonthlyReal,
+  activeSpouseSim,
+  spouseReinvestMode,
+}: CoupleCashflowChartProps) {
+  const [selectedYear, setSelectedYear] = useState<number>(2044);
+  const spouseRetireYear = Number(activeSpouseSim.meta.retireYm.slice(0, 4));
+  const spouseKtcEndYear = Number(
+    activeSpouseSim.meta.installmentEndYm.slice(0, 4)
+  );
+  const npsStartYear = 2044 + npsDelayYears;
+  const dcEndYear = 2044 + dcPayoutYears;
+  const timeline = useMemo<TimelinePoint[]>(() => {
+    const spouseKtcMonthly =
+      activeSpouseSim.ktcActualSchedule.installmentMonthlyNetKrw;
+    const spouseReinvestMonthly =
+      spouseReinvestMode === 'modeB2'
+        ? activeSpouseSim.reinvestMonthlyDrawB2Krw
+        : spouseReinvestMode === 'modeB1'
+        ? activeSpouseSim.reinvestMonthlyDrawB1Krw
+        : 0;
+    const list: TimelinePoint[] = [];
+    for (let year = 2029; year <= 2089; year += 1) {
+      const age = year - 1979;
+      const myNps = year >= npsStartYear ? npsMonthlyReal : 0;
+      const myDc = year >= 2044 && year < dcEndYear ? dcMonthlyReal : 0;
+      const myPersonal = year >= 2044 ? personalMonthlyReal : 0;
+      const spouseTps = year >= 2041 ? activeSpouseSim.tpsMonthlyNetKrw : 0;
+      const spouseKtc =
+        spouseReinvestMode === 'modeA'
+          ? year >= spouseRetireYear && year <= spouseKtcEndYear
+            ? spouseKtcMonthly
+            : 0
+          : year >= 2041 && year <= spouseKtcEndYear
+          ? spouseKtcMonthly
+          : 0;
+      const spouseReinvest = year >= 2041 ? spouseReinvestMonthly : 0;
+      const myTotal = myNps + myDc + myPersonal;
+      const spouseTotal = spouseTps + spouseKtc + spouseReinvest;
+      const tags: string[] = [];
+      if (year === 2030) tags.push('첫째 학자금');
+      if (year === 2033) tags.push('둘째 학자금');
+      if (year === spouseRetireYear) tags.push('배우자 퇴직');
+      if (year === 2041) tags.push('사학연금 개시(만 62세)');
+      if (year === 2044) tags.push('본인 정년·연금 개시(만 65세)');
+      if (year === spouseKtcEndYear) tags.push('공제회 분할 종료');
+      if (year === dcEndYear) tags.push('DC 분할 종료');
+      list.push({
+        year,
+        age,
+        myNps,
+        myDc,
+        myPersonal,
+        spouseTps,
+        spouseKtc,
+        spouseReinvest,
+        myTotal,
+        spouseTotal,
+        grandTotal: myTotal + spouseTotal,
+        eventTag: tags.length > 0 ? tags.join(' · ') : undefined,
+      });
+    }
+    return list;
+  }, [
+    npsMonthlyReal,
+    npsStartYear,
+    dcMonthlyReal,
+    dcEndYear,
+    personalMonthlyReal,
+    activeSpouseSim,
+    spouseReinvestMode,
+    spouseRetireYear,
+    spouseKtcEndYear,
+  ]);
+  const maxMonthly = useMemo(() => {
+    const peak = timeline.reduce((m, p) => Math.max(m, p.grandTotal), 0);
+    return Math.max(5000000, Math.ceil(peak / 1000000) * 1000000);
+  }, [timeline]);
+  const activePoint =
+    timeline.find((p) => p.year === selectedYear) || timeline[15];
+  const svgW = 920;
+  const svgH = 260;
+  const padL = 54;
+  const padR = 14;
+  const padT = 18;
+  const padB = 34;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const barStep = plotW / timeline.length;
+  const barW = Math.max(6, barStep - 3);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+    val: Math.round(maxMonthly * ratio),
+    y: padT + plotH * (1 - ratio),
+  }));
+  const milestoneButtons = [
+    { year: spouseRetireYear, label: `배우자퇴직(${spouseRetireYear})` },
+    { year: 2041, label: '사학개시(2041)' },
+    { year: 2044, label: '정년황금기(2044)' },
+    {
+      year: Math.min(2089, spouseKtcEndYear + 1),
+      label: `공제회종료후(${Math.min(2089, spouseKtcEndYear + 1)})`,
+    },
+    {
+      year: Math.min(2089, dcEndYear),
+      label: `DC종료(${Math.min(2089, dcEndYear)})`,
+    },
+    { year: 2079, label: '만 100세(2079)' },
+  ];
+  return (
+    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold text-indigo-700">
+            <BarChart3 className="w-4 h-4" />
+            <span>부부 통합 생애 연금 현금흐름 타임라인 (2029~2089 · 2026년 현재가치 세후)</span>
+          </div>
+          <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+            만 50세 ~ 만 110세 연령별 월 실수령액 & 절벽 구간 시각화
+          </h3>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {milestoneButtons.map((btn) => (
+            <button
+              key={`${btn.year}-${btn.label}`}
+              type="button"
+              onClick={() => setSelectedYear(btn.year)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                selectedYear === btn.year
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'
+              }`}
+            >
+              {btn.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-900 tabular-nums">
+              <CalendarRange className="w-3.5 h-3.5" />
+              {activePoint.year}년 (만 {activePoint.age}세)
+            </span>
+            {activePoint.eventTag && (
+              <span className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                {activePoint.eventTag}
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-slate-600 tabular-nums flex flex-wrap gap-x-3 gap-y-1">
+            <span>
+              본인:{' '}
+              <strong className="text-blue-800">
+                월 {activePoint.myTotal.toLocaleString()}원
+              </strong>{' '}
+              (국민 {Math.round(activePoint.myNps / 10000)}만 · DC{' '}
+              {Math.round(activePoint.myDc / 10000)}만 · 개인{' '}
+              {Math.round(activePoint.myPersonal / 10000)}만)
+            </span>
+            <span>
+              배우자:{' '}
+              <strong className="text-rose-800">
+                월 {activePoint.spouseTotal.toLocaleString()}원
+              </strong>{' '}
+              (사학 {Math.round(activePoint.spouseTps / 10000)}만 · 공제회{' '}
+              {Math.round(activePoint.spouseKtc / 10000)}만
+              {activePoint.spouseReinvest > 0
+                ? ` · 재투자 ${Math.round(activePoint.spouseReinvest / 10000)}만`
+                : ''}
+              )
+            </span>
+          </div>
+        </div>
+        <div className="text-left lg:text-right shrink-0 tabular-nums">
+          <div className="text-[11px] font-semibold text-slate-500">
+            선택 연도 부부 합산 월 실수령액
+          </div>
+          <div className="text-lg md:text-xl font-bold text-emerald-800">
+            월 {activePoint.grandTotal.toLocaleString()}원
+          </div>
+        </div>
+      </div>
+      {/* 순수 SVG 누적 막대 차트 */}
+      <div className="overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full min-w-[680px] h-auto select-none"
+          role="img"
+          aria-label="부부 통합 생애 연금 월 현금흐름 차트"
+        >
+          {/* 수평 눈금선 */}
+          {yTicks.map((t) => (
+            <g key={t.val}>
+              <line
+                x1={padL}
+                x2={svgW - padR}
+                y1={t.y}
+                y2={t.y}
+                stroke="#e2e8f0"
+                strokeDasharray={t.val === 0 ? undefined : '3 3'}
+              />
+              <text
+                x={padL - 8}
+                y={t.y + 4}
+                textAnchor="end"
+                fontSize="10"
+                fill="#64748b"
+              >
+                {t.val === 0 ? '0' : `${Math.round(t.val / 10000)}만`}
+              </text>
+            </g>
+          ))}
+          {}
+          {timeline.map((p, idx) => {
+            const x = padL + idx * barStep + (barStep - barW) / 2;
+            const isSelected = p.year === selectedYear;
+            const layers = [
+              { val: p.myNps, color: '#2563eb' },
+              { val: p.myDc, color: '#10b981' },
+              { val: p.myPersonal, color: '#6366f1' },
+              { val: p.spouseTps, color: '#e11d48' },
+              { val: p.spouseKtc, color: '#f59e0b' },
+              { val: p.spouseReinvest, color: '#14b8a6' },
+            ];
+            let currentY = padT + plotH;
+            return (
+              <g
+                key={p.year}
+                className="cursor-pointer"
+                onMouseEnter={() => setSelectedYear(p.year)}
+                onClick={() => setSelectedYear(p.year)}
+              >
+                {}
+                {isSelected && (
+                  <rect
+                    x={padL + idx * barStep}
+                    y={padT}
+                    width={barStep}
+                    height={plotH}
+                    fill="#eff6ff"
+                    stroke="#93c5fd"
+                    strokeWidth={1}
+                  />
+                )}
+                {layers.map((layer, lIdx) => {
+                  if (layer.val <= 0) return null;
+                  const h = (layer.val / maxMonthly) * plotH;
+                  currentY -= h;
+                  return (
+                    <rect
+                      key={lIdx}
+                      x={x}
+                      y={currentY}
+                      width={barW}
+                      height={Math.max(0.5, h)}
+                      fill={layer.color}
+                      opacity={isSelected ? 1 : 0.85}
+                    />
+                  );
+                })}
+                {}
+                {p.eventTag && (
+                  <circle
+                    cx={x + barW / 2}
+                    cy={Math.max(padT + 4, currentY - 5)}
+                    r={2.8}
+                    fill="#b45309"
+                  />
+                )}
+                {}
+                {(p.age % 5 === 0 || p.year === 2044) && (
+                  <text
+                    x={x + barW / 2}
+                    y={svgH - 12}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fontWeight={p.year === 2044 ? '700' : '500'}
+                    fill={p.year === 2044 ? '#1d4ed8' : '#64748b'}
+                  >
+                    {p.age}세
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600 pt-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-600" />
+            본인 국민연금
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
+            본인 DC({dcPayoutYears}년)
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-indigo-500" />
+            본인 개인연금
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-rose-600" />
+            배우자 사학연금
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" />
+            배우자 공제회(~{formatYmDot(activeSpouseSim.meta.installmentEndYm)})
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-xs bg-teal-500" />
+            공백기 재투자
+          </span>
+        </div>
+        <span className="text-slate-400">
+          막대에 마우스를 올리거나 클릭하면 해당 연령의 세부 금액을 확인할 수 있습니다.
+        </span>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/DividendInterestReport.tsx">
+'use client';
+import React, { useMemo } from 'react';
+import { Coins, TrendingUp, Wallet } from 'lucide-react';
+import { TransactionRow } from '@/types/pension';
+import { formatTxDate } from '@/lib/dateUtils';
+import { isDividendTx, isInterestTx } from '@/lib/txUtils';
+interface DividendInterestReportProps {
+  dcTransactions: TransactionRow[];
+  personalTransactions: TransactionRow[];
+  emergencyTransactions: TransactionRow[];
+}
+const ACCOUNT_META: Record<string, { label: string; barColor: string }> = {
+  DC_SHINHAN: { label: '신한은행 DC', barColor: 'bg-blue-600' },
+  PENSION_SAVINGS_1: { label: '미래에셋 연금저축1', barColor: 'bg-indigo-600' },
+  IRP_PERSONAL: { label: '미래에셋 개인형 IRP', barColor: 'bg-emerald-600' },
+  ISA_MIRAE: { label: '미래에셋 중개형 ISA', barColor: 'bg-amber-500' },
+  PENSION_SAVINGS_2: { label: '미래에셋 연금저축2', barColor: 'bg-teal-600' },
+};
+export default function DividendInterestReport({
+  dcTransactions,
+  personalTransactions,
+  emergencyTransactions,
+}: DividendInterestReportProps) {
+  const currentYear = String(new Date().getFullYear());
+  const stats = useMemo(() => {
+    const all = [
+      ...dcTransactions,
+      ...personalTransactions,
+      ...emergencyTransactions,
+    ];
+    let totalDividend = 0;
+    let totalInterest = 0;
+    let currentYearTotal = 0;
+    let currentYearDividend = 0;
+    let currentYearInterest = 0;
+    let txCount = 0;
+    const byYear: Record<
+      string,
+      { dividend: number; interest: number; total: number; count: number }
+    > = {};
+    const byAccount: Record<
+      string,
+      { dividend: number; interest: number; total: number }
+    > = {};
+    for (const tx of all) {
+      const div = isDividendTx(tx.tx_type);
+      const intr = isInterestTx(tx.tx_type);
+      if (!div && !intr) continue;
+      const amt = Math.abs(Number(tx.amount_krw) || 0);
+      if (amt <= 0) continue;
+      const yr = formatTxDate(tx.tx_date).slice(0, 4);
+      const code = tx.account_code;
+      txCount += 1;
+      if (div) totalDividend += amt;
+      else totalInterest += amt;
+      if (yr === currentYear) {
+        currentYearTotal += amt;
+        if (div) currentYearDividend += amt;
+        else currentYearInterest += amt;
+      }
+      if (!byYear[yr]) {
+        byYear[yr] = { dividend: 0, interest: 0, total: 0, count: 0 };
+      }
+      if (div) byYear[yr].dividend += amt;
+      else byYear[yr].interest += amt;
+      byYear[yr].total += amt;
+      byYear[yr].count += 1;
+      if (!byAccount[code]) {
+        byAccount[code] = { dividend: 0, interest: 0, total: 0 };
+      }
+      if (div) byAccount[code].dividend += amt;
+      else byAccount[code].interest += amt;
+      byAccount[code].total += amt;
+    }
+    const grandTotal = totalDividend + totalInterest;
+    const yearRows = Object.entries(byYear)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([year, data]) => ({ year, ...data }));
+    const accountRows = Object.entries(byAccount)
+      .sort(([, a], [, b]) => b.total - a.total)
+      .map(([code, data]) => ({
+        code,
+        label: ACCOUNT_META[code]?.label || code,
+        barColor: ACCOUNT_META[code]?.barColor || 'bg-slate-600',
+        ...data,
+        sharePct: grandTotal > 0 ? (data.total / grandTotal) * 100 : 0,
+      }));
+    return {
+      txCount,
+      totalDividend,
+      totalInterest,
+      grandTotal,
+      currentYearTotal,
+      currentYearDividend,
+      currentYearInterest,
+      yearRows,
+      accountRows,
+    };
+  }, [
+    dcTransactions,
+    personalTransactions,
+    emergencyTransactions,
+    currentYear,
+  ]);
+  return (
+    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3.5">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold text-violet-700">
+            <Coins className="w-4 h-4" />
+            <span>전 계좌 배당금 · 이자 연간 누적 리포트 (3·4·5번 원장 자동 집계)</span>
+          </div>
+          <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+            비과세·과세이연 계좌 분배금 & 예수금 이자 수령 실적
+          </h3>
+        </div>
+        <span className="text-xs font-bold px-3 py-1 rounded-full bg-violet-50 text-violet-800 border border-violet-200 tabular-nums">
+          총 {stats.txCount}건 수령 · 누적 {stats.grandTotal.toLocaleString()}원
+        </span>
+      </div>
+      {stats.txCount === 0 ? (
+        <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-6 text-center text-xs md:text-sm text-slate-500">
+          아직 원장에 등록된 배당(분배금) 또는 이자 내역이 없습니다. 3~5번 탭 원장에서 배당·이자 거래를 입력하면 연간 누적 현금흐름이 자동 집계됩니다.
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="bg-violet-50/70 border border-violet-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-violet-700 flex items-center gap-1">
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>{currentYear}년 누적 배당 · 이자</span>
+              </div>
+              <div className="text-lg font-bold text-violet-950 mt-1 tabular-nums">
+                +{stats.currentYearTotal.toLocaleString()}원
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1 tabular-nums">
+                월 환산 약 {Math.round(stats.currentYearTotal / 12).toLocaleString()}원
+                (배당 {stats.currentYearDividend.toLocaleString()} · 이자{' '}
+                {stats.currentYearInterest.toLocaleString()})
+              </div>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-slate-600 flex items-center gap-1">
+                <Wallet className="w-3.5 h-3.5 text-indigo-600" />
+                <span>전체 누적 ETF 배당(분배금)</span>
+              </div>
+              <div className="text-lg font-bold text-indigo-900 mt-1 tabular-nums">
+                +{stats.totalDividend.toLocaleString()}원
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                전체 현금수익 중{' '}
+                {stats.grandTotal > 0
+                  ? ((stats.totalDividend / stats.grandTotal) * 100).toFixed(1)
+                  : '0.0'}
+                %
+              </div>
+            </div>
+            <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-4">
+              <div className="text-xs font-medium text-sky-700">
+                전체 누적 예수금 · 고유대 이자
+              </div>
+              <div className="text-lg font-bold text-sky-900 mt-1 tabular-nums">
+                +{stats.totalInterest.toLocaleString()}원
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                전체 현금수익 중{' '}
+                {stats.grandTotal > 0
+                  ? ((stats.totalInterest / stats.grandTotal) * 100).toFixed(1)
+                  : '0.0'}
+                %
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="text-xs font-bold text-slate-800">
+                계좌별 누적 배당 · 이자 수령액
+              </div>
+              <div className="space-y-2.5">
+                {stats.accountRows.map((row) => (
+                  <div key={row.code} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs tabular-nums">
+                      <span className="font-semibold text-slate-800">
+                        {row.label}
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        +{row.total.toLocaleString()}원 ({row.sharePct.toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className={`h-full ${row.barColor}`}
+                        style={{ width: `${row.sharePct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {}
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3">연도</th>
+                    <th className="py-2.5 px-3 text-right">배당(분배금)</th>
+                    <th className="py-2.5 px-3 text-right">이자</th>
+                    <th className="py-2.5 px-3 text-right">연간 합계</th>
+                    <th className="py-2.5 px-3 text-right">월 평균</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/80 bg-white">
+                  {stats.yearRows.map((row) => (
+                    <tr key={row.year} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-mono font-bold text-slate-800">
+                        {row.year}년 ({row.count}건)
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-violet-700 tabular-nums">
+                        +{row.dividend.toLocaleString()}원
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-sky-700 tabular-nums">
+                        +{row.interest.toLocaleString()}원
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-bold text-slate-900 tabular-nums">
+                        +{row.total.toLocaleString()}원
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums">
+                        월 {Math.round(row.total / 12).toLocaleString()}원
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/RetirementTaxHealthPanel.tsx">
+'use client';
+import React, { useMemo } from 'react';
+import {
+  HeartPulse,
+  ShieldCheck,
+  AlertTriangle,
+  CheckCircle2,
+  Wallet,
+} from 'lucide-react';
+import { SpouseScenarioSimulation } from '@/lib/spousePensionUtils';
+import { usePersistentState } from '@/lib/usePersistentState';
+import { parseNumericInput, formatKoreanWon } from '@/lib/txUtils';
+interface RetirementTaxHealthPanelProps {
+  npsMonthlyReal: number;
+  personalAnnualGross: number;
+  separateTaxLimit: number;
+  couplePhase2Real: number;
+  activeSpouseSim: SpouseScenarioSimulation;
+}
+const DEPENDENT_INCOME_LIMIT_KRW = 20000000;
+const PUBLIC_PENSION_HEALTH_EFFECTIVE_RATE = 0.5 * 0.0709 * 1.1295;
+export default function RetirementTaxHealthPanel({
+  npsMonthlyReal,
+  personalAnnualGross,
+  separateTaxLimit,
+  couplePhase2Real,
+  activeSpouseSim,
+}: RetirementTaxHealthPanelProps) {
+  const [propertyHealthFeeInput, setPropertyHealthFeeInput] =
+    usePersistentState<string>('retire_sim_health_property_fee', '80000');
+  const analysis = useMemo(() => {
+    const myNpsAnnual = npsMonthlyReal * 12;
+    const spouseTpsAnnualGross = activeSpouseSim.meta.tpsGrossMonthlyKrw * 12;
+    const isMyNpsOverDependent = myNpsAnnual > DEPENDENT_INCOME_LIMIT_KRW;
+    const isSpouseTpsOverDependent =
+      spouseTpsAnnualGross > DEPENDENT_INCOME_LIMIT_KRW;
+    const myIncomeHealthMonthly = Math.round(
+      npsMonthlyReal * PUBLIC_PENSION_HEALTH_EFFECTIVE_RATE
+    );
+    const spouseIncomeHealthMonthly = Math.round(
+      activeSpouseSim.meta.tpsGrossMonthlyKrw *
+        PUBLIC_PENSION_HEALTH_EFFECTIVE_RATE
+    );
+    const propertyHealthMonthly = Math.max(
+      0,
+      Math.round(parseNumericInput(propertyHealthFeeInput))
+    );
+    const totalEstimatedHealthMonthly =
+      myIncomeHealthMonthly + spouseIncomeHealthMonthly + propertyHealthMonthly;
+    const isSeparateTaxSafe = personalAnnualGross <= separateTaxLimit;
+    const separateTaxUsagePct =
+      separateTaxLimit > 0
+        ? Math.min(130, (personalAnnualGross / separateTaxLimit) * 100)
+        : 0;
+    const netDisposableCoupleMonthly = Math.max(
+      0,
+      couplePhase2Real - totalEstimatedHealthMonthly
+    );
+    return {
+      myNpsAnnual,
+      spouseTpsAnnualGross,
+      isMyNpsOverDependent,
+      isSpouseTpsOverDependent,
+      myIncomeHealthMonthly,
+      spouseIncomeHealthMonthly,
+      propertyHealthMonthly,
+      totalEstimatedHealthMonthly,
+      isSeparateTaxSafe,
+      separateTaxUsagePct,
+      netDisposableCoupleMonthly,
+    };
+  }, [
+    npsMonthlyReal,
+    personalAnnualGross,
+    separateTaxLimit,
+    couplePhase2Real,
+    activeSpouseSim.meta.tpsGrossMonthlyKrw,
+    propertyHealthFeeInput,
+  ]);
+  const propertyFeeKoreanWon = formatKoreanWon(propertyHealthFeeInput);
+  return (
+    <div className="bg-white border-2 border-teal-200 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold text-teal-700">
+            <HeartPulse className="w-4 h-4" />
+            <span>은퇴 후 건강보험료 · 사적연금 분리과세 통합 점검 (만 65세 기준)</span>
+          </div>
+          <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+            피부양자 기준(2,000만) · 사적연금 분리과세(1,500만) · 예상 건보료 반영 실질 가처분 연금
+          </h3>
+        </div>
+        <div className="bg-teal-50 border border-teal-200 rounded-xl px-4 py-2 text-right tabular-nums shrink-0">
+          <div className="text-[11px] font-semibold text-teal-700 flex items-center justify-end gap-1">
+            <Wallet className="w-3.5 h-3.5" />
+            <span>예상 건보료 차감 후 부부 실질 월 가처분</span>
+          </div>
+          <div className="text-lg font-bold text-teal-950">
+            월 {analysis.netDisposableCoupleMonthly.toLocaleString()}원
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800">
+              ① 본인 국민연금 (건보 소득 기준)
+            </span>
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                analysis.isMyNpsOverDependent
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {analysis.isMyNpsOverDependent ? '2,000만 초과' : '2,000만 이내'}
+            </span>
+          </div>
+          <div className="text-base font-bold text-slate-900 tabular-nums">
+            연 {analysis.myNpsAnnual.toLocaleString()}원
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+            <div
+              className={`h-full ${
+                analysis.isMyNpsOverDependent ? 'bg-amber-500' : 'bg-blue-600'
+              }`}
+              style={{
+                width: `${Math.min(
+                  100,
+                  (analysis.myNpsAnnual / DEPENDENT_INCOME_LIMIT_KRW) * 100
+                )}%`,
+              }}
+            />
+          </div>
+          <p className="text-[11px] text-slate-600 leading-relaxed tabular-nums">
+            만 65세 퇴직 후 지역가입자 전환 시 국민연금 소득분 예상 건보료:{' '}
+            <strong className="text-slate-900">
+              월 약 {analysis.myIncomeHealthMonthly.toLocaleString()}원
+            </strong>{' '}
+            (연금 평가율 50% 적용)
+          </p>
+        </div>
+        {}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800">
+              ② 배우자 사학연금 (2041.08 개시)
+            </span>
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                analysis.isSpouseTpsOverDependent
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {analysis.isSpouseTpsOverDependent
+                ? '만 62세 지역전환'
+                : '피부양자 가능'}
+            </span>
+          </div>
+          <div className="text-base font-bold text-slate-900 tabular-nums">
+            세전 연 {analysis.spouseTpsAnnualGross.toLocaleString()}원
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+            <div
+              className={`h-full ${
+                analysis.isSpouseTpsOverDependent
+                  ? 'bg-rose-500'
+                  : 'bg-emerald-500'
+              }`}
+              style={{
+                width: `${Math.min(
+                  100,
+                  (analysis.spouseTpsAnnualGross / DEPENDENT_INCOME_LIMIT_KRW) *
+                    100
+                )}%`,
+              }}
+            />
+          </div>
+          <p className="text-[11px] text-slate-600 leading-relaxed tabular-nums">
+            공백기(만 61세까지)는 남편 피부양자 <strong>0원</strong> · 만 62세부터
+            사학연금 소득분 건보료:{' '}
+            <strong className="text-rose-800">
+              월 약 {analysis.spouseIncomeHealthMonthly.toLocaleString()}원
+            </strong>
+          </p>
+        </div>
+        {}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800">
+              ③ 사적연금 분리과세 (연금1+IRP)
+            </span>
+            <span
+              className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                analysis.isSeparateTaxSafe
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+            >
+              {analysis.isSeparateTaxSafe ? (
+                <>
+                  <CheckCircle2 className="w-3 h-3" /> 안전
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="w-3 h-3" /> 한도 초과
+                </>
+              )}
+            </span>
+          </div>
+          <div className="text-base font-bold text-slate-900 tabular-nums">
+            연 {personalAnnualGross.toLocaleString()}원{' '}
+            <span className="text-xs font-medium text-slate-500">
+              / {(separateTaxLimit / 10000).toLocaleString()}만
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+            <div
+              className={`h-full ${
+                analysis.isSeparateTaxSafe ? 'bg-indigo-600' : 'bg-rose-600'
+              }`}
+              style={{ width: `${Math.min(100, analysis.separateTaxUsagePct)}%` }}
+            />
+          </div>
+          <p className="text-[11px] text-slate-600 leading-relaxed">
+            사적연금·DC 퇴직금·공제회 분할급여는 <strong>건보료 부과 제외</strong> ·
+            사적연금만 연 {(separateTaxLimit / 10000).toLocaleString()}만 원 한도 관리
+          </p>
+        </div>
+      </div>
+      {}
+      <div className="bg-teal-50/60 border border-teal-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="space-y-1 text-xs text-teal-950">
+          <div className="font-bold flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-teal-600" />
+            <span>만 65세 은퇴 후 부부 지역가입자 월 예상 건보료 합산 (장기요양 포함)</span>
+          </div>
+          <div className="text-[11px] text-teal-900/90 tabular-nums">
+            소득분 본인 {analysis.myIncomeHealthMonthly.toLocaleString()}원 + 배우자{' '}
+            {analysis.spouseIncomeHealthMonthly.toLocaleString()}원 + 재산분{' '}
+            {analysis.propertyHealthMonthly.toLocaleString()}원 ={' '}
+            <strong className="text-rose-700">
+              총 월 {analysis.totalEstimatedHealthMonthly.toLocaleString()}원
+            </strong>{' '}
+            (부부 세후 월 {couplePhase2Real.toLocaleString()}원 대비{' '}
+            {couplePhase2Real > 0
+              ? (
+                  (analysis.totalEstimatedHealthMonthly / couplePhase2Real) *
+                  100
+                ).toFixed(1)
+              : '0.0'}
+            %)
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <div>
+            <div className="flex items-center justify-between gap-1 mb-0.5">
+              <label className="text-[10px] font-bold text-teal-800">
+                주택 재산분 건보료(월)
+              </label>
+              {propertyFeeKoreanWon && (
+                <span className="text-[10px] font-bold text-teal-700 tabular-nums">
+                  {propertyFeeKoreanWon}
+                </span>
+              )}
+            </div>
+            <input
+              type="number"
+              step={10000}
+              min={0}
+              value={propertyHealthFeeInput}
+              onChange={(e) => setPropertyHealthFeeInput(e.target.value)}
+              className="w-36 h-8 px-2.5 rounded-lg bg-white border border-teal-300 text-xs font-bold text-teal-950 tabular-nums"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/SmartCheckBanner.tsx">
+'use client';
+import React, { useMemo } from 'react';
+import {
+  BellRing,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  TransactionRow,
+  PortfolioHoldingRow,
+  PolicyRuleRow,
+  TabKey,
+} from '@/types/pension';
+import { getPolicyValue } from '@/lib/policyUtils';
+import { formatTxDate } from '@/lib/dateUtils';
+import { formatEokMan } from '@/lib/txUtils';
+interface SmartCheckBannerProps {
+  npsTransactions: TransactionRow[];
+  personalTransactions: TransactionRow[];
+  allHoldings: PortfolioHoldingRow[];
+  policyRules: PolicyRuleRow[];
+  isaDays: number;
+  isaMatStr: string;
+  isRefreshingAll: boolean;
+  onRefreshPrices: () => void;
+  onNavigateTab: (tab: TabKey) => void;
+}
+interface CheckAlert {
+  id: string;
+  tone: 'amber' | 'rose' | 'blue';
+  label: string;
+  actionText: string;
+  onClick: () => void;
+}
+export default function SmartCheckBanner({
+  npsTransactions,
+  personalTransactions,
+  allHoldings,
+  policyRules,
+  isaDays,
+  isaMatStr,
+  isRefreshingAll,
+  onRefreshPrices,
+  onNavigateTab,
+}: SmartCheckBannerProps) {
+  const alerts = useMemo<CheckAlert[]>(() => {
+    const list: CheckAlert[] = [];
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const prevMonthDt = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prevYm = `${prevMonthDt.getFullYear()}-${String(
+      prevMonthDt.getMonth() + 1
+    ).padStart(2, '0')}`;
+    if (prevYm >= '2026-10') {
+      const hasPrevNps = npsTransactions.some(
+        (tx) =>
+          tx.tx_type !== '추납' &&
+          formatTxDate(tx.tx_date).slice(0, 7) === prevYm
+      );
+      if (!hasPrevNps) {
+        list.push({
+          id: 'nps-missing',
+          tone: 'blue',
+          label: `전월(${prevYm}) 국민연금 납입 미입력`,
+          actionText: '2번 탭 입력',
+          onClick: () => onNavigateTab('national'),
+        });
+      }
+    }
+    const tickerHoldings = allHoldings.filter(
+      (h) => !h.is_cash && h.ticker && h.ticker.trim() !== ''
+    );
+    if (tickerHoldings.length > 0) {
+      const latestMs = tickerHoldings.reduce((max, h) => {
+        const ms = h.price_updated_at
+          ? new Date(h.price_updated_at).getTime()
+          : 0;
+        return ms > max ? ms : max;
+      }, 0);
+      const elapsedDays =
+        latestMs > 0
+          ? Math.floor((now.getTime() - latestMs) / (1000 * 60 * 60 * 24))
+          : 999;
+      if (elapsedDays >= 7) {
+        list.push({
+          id: 'price-stale',
+          tone: 'amber',
+          label:
+            latestMs === 0
+              ? '보유 종목 실시간 시세 미갱신'
+              : `시세 갱신 후 ${elapsedDays}일 경과`,
+          actionText: isRefreshingAll ? '갱신 중...' : '지금 갱신',
+          onClick: onRefreshPrices,
+        });
+      }
+    }
+    const psLimit = getPolicyValue(
+      policyRules,
+      'PENSION_SAVINGS_TAX_CREDIT_LIMIT',
+      currentYear,
+      6000000
+    );
+    const totalLimit = getPolicyValue(
+      policyRules,
+      'PENSION_TOTAL_TAX_CREDIT_LIMIT',
+      currentYear,
+      9000000
+    );
+    let yrPs = 0;
+    let yrIrp = 0;
+    for (const tx of personalTransactions) {
+      if (tx.tx_type !== '입금(세액공제)') continue;
+      if (Number(formatTxDate(tx.tx_date).slice(0, 4)) !== currentYear) continue;
+      const amt = Math.abs(Number(tx.amount_krw) || 0);
+      if (tx.account_code === 'PENSION_SAVINGS_1') yrPs += amt;
+      else if (tx.account_code === 'IRP_PERSONAL') yrIrp += amt;
+    }
+    const recognized = Math.min(Math.min(yrPs, psLimit) + yrIrp, totalLimit);
+    const remainCredit = Math.max(0, totalLimit - recognized);
+    if (remainCredit > 0) {
+      list.push({
+        id: 'credit-remain',
+        tone: 'blue',
+        label: `${currentYear}년 세액공제 잔여 ${formatEokMan(remainCredit)}`,
+        actionText: '4번 탭 확인',
+        onClick: () => onNavigateTab('personal'),
+      });
+    }
+    if (isaDays <= 60) {
+      list.push({
+        id: 'isa-maturity',
+        tone: 'rose',
+        label:
+          isaDays <= 0
+            ? `중개형 ISA 만기 도래 (${isaMatStr})`
+            : `중개형 ISA 만기 D-${isaDays}일 (${isaMatStr})`,
+        actionText: '5번 탭 관리',
+        onClick: () => onNavigateTab('emergency'),
+      });
+    }
+    return list;
+  }, [
+    npsTransactions,
+    personalTransactions,
+    allHoldings,
+    policyRules,
+    isaDays,
+    isaMatStr,
+    isRefreshingAll,
+    onRefreshPrices,
+    onNavigateTab,
+  ]);
+  if (alerts.length === 0) {
+    return (
+      <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-800">
+        <div className="flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            이번 달 스마트 점검 완료 — 전월 국민연금, 시세 갱신, 세액공제 한도, ISA 만기 모두 정상 상태입니다.
+          </span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="bg-white border border-amber-200/90 rounded-2xl px-4 py-3 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      <div className="flex items-center gap-2 text-xs font-bold text-amber-900 shrink-0">
+        <BellRing className="w-4 h-4 text-amber-600 shrink-0" />
+        <span>이번 달 점검 항목 ({alerts.length})</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {alerts.map((item) => {
+          const toneClass =
+            item.tone === 'rose'
+              ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'
+              : item.tone === 'amber'
+              ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200'
+              : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200';
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              disabled={item.id === 'price-stale' && isRefreshingAll}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 ${toneClass}`}
+            >
+              {item.tone === 'rose' || item.tone === 'amber' ? (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              ) : null}
+              <span>{item.label}</span>
+              <span className="inline-flex items-center gap-0.5 underline underline-offset-2 opacity-90">
+                {item.id === 'price-stale' && isRefreshingAll ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : (
+                  <>
+                    <span>{item.actionText}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/StressTestPanel.tsx">
+'use client';
+import React, { useMemo } from 'react';
+import {
+  Activity,
+  ShieldCheck,
+  AlertTriangle,
+  Calculator,
+} from 'lucide-react';
+import { simulateDcRetirement, DcTaxPolicyRates } from '@/lib/dcTaxUtils';
+import { simulatePersonalPension } from '@/lib/personalPensionUtils';
+import { NOMINAL_FACTOR_2044 } from '@/lib/npsUtils';
+interface StressTestPanelProps {
+  npsMonthlyReal: number;
+  dcPurePrincipal: number;
+  dcEval: number;
+  dcBaseAnnualDeposit: number;
+  dcWageGrowthPct: number;
+  dcAccumReturnPct: number;
+  dcPayoutReturnPct: number;
+  dcPayoutYears: number;
+  dcServiceYears: number;
+  dcCurrentYearDeposited: number;
+  personalPrincipal: number;
+  personalEval: number;
+  personalMonthlyAdd: number;
+  personalIsaTransfer: number;
+  personalAccumReturnPct: number;
+  personalDivYieldPct: number;
+  separateTaxLimit: number;
+  taxPolicyRates: DcTaxPolicyRates;
+  currentYear: number;
+  currentMonth: number;
+  targetMonthlyRealKrw?: number;
+}
+export default function StressTestPanel({
+  npsMonthlyReal,
+  dcPurePrincipal,
+  dcEval,
+  dcBaseAnnualDeposit,
+  dcWageGrowthPct,
+  dcAccumReturnPct,
+  dcPayoutReturnPct,
+  dcPayoutYears,
+  dcServiceYears,
+  dcCurrentYearDeposited,
+  personalPrincipal,
+  personalEval,
+  personalMonthlyAdd,
+  personalIsaTransfer,
+  personalAccumReturnPct,
+  personalDivYieldPct,
+  separateTaxLimit,
+  taxPolicyRates,
+  currentYear,
+  currentMonth,
+  targetMonthlyRealKrw = 3000000,
+}: StressTestPanelProps) {
+  const scenarios = useMemo(() => {
+    const defs = [
+      {
+        key: 'conservative',
+        label: '보수적 (스트레스)',
+        desc: '수익률 -2.0%p · 물가 연 2.5%',
+        returnDelta: -2.0,
+        inflationRate: 0.025,
+        badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      },
+      {
+        key: 'base',
+        label: '기본 (현재 설정)',
+        desc: '현재 수익률 유지 · 물가 연 2.0%',
+        returnDelta: 0,
+        inflationRate: 0.02,
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+      },
+      {
+        key: 'optimistic',
+        label: '낙관적 (상방)',
+        desc: '수익률 +1.5%p · 물가 연 1.5%',
+        returnDelta: 1.5,
+        inflationRate: 0.015,
+        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      },
+    ] as const;
+    const monthsToRetire = Math.max(
+      1,
+      (2044 - currentYear) * 12 + (8 - currentMonth)
+    );
+    return defs.map((def) => {
+      const dcAccum = Math.max(1.0, dcAccumReturnPct + def.returnDelta);
+      const dcPayout = Math.max(0.5, dcPayoutReturnPct + def.returnDelta * 0.5);
+      const psAccum = Math.max(1.5, personalAccumReturnPct + def.returnDelta);
+      const inflationFactor =
+        def.inflationRate === 0.02
+          ? NOMINAL_FACTOR_2044
+          : Math.pow(1 + def.inflationRate, 18);
+      const dcSim = simulateDcRetirement({
+        currentPrincipalKrw: dcPurePrincipal,
+        currentBalanceKrw: dcEval,
+        baseAnnualDepositKrw: dcBaseAnnualDeposit,
+        wageGrowthPct: dcWageGrowthPct,
+        accumReturnPct: dcAccum,
+        payoutReturnPct: dcPayout,
+        payoutYears: dcPayoutYears,
+        serviceYears: dcServiceYears,
+        policyRates: taxPolicyRates,
+        currentYear,
+        currentMonth,
+        currentYearDepositedKrw: dcCurrentYearDeposited,
+      });
+      const personalSim = simulatePersonalPension({
+        currentPrincipalKrw: personalPrincipal,
+        currentEvalKrw: personalEval,
+        monthlyDepositKrw: personalMonthlyAdd,
+        isaTransferKrw: personalIsaTransfer,
+        accumReturnPct: psAccum,
+        dividendYieldPct: personalDivYieldPct,
+        separateTaxLimitKrw: separateTaxLimit,
+        taxRates: taxPolicyRates,
+        currentYear,
+        currentMonth,
+      });
+      const npsReal = npsMonthlyReal;
+      const dcReal = Math.round(dcSim.avgMonthlyNet / inflationFactor);
+      const personalReal = Math.round(
+        personalSim.firstPhaseMonthlyNet / inflationFactor
+      );
+      const totalReal = npsReal + dcReal + personalReal;
+      const gapReal = totalReal - targetMonthlyRealKrw;
+      let extraMonthlyNeeded = 0;
+      if (gapReal < 0 && personalDivYieldPct > 0) {
+        const shortfallNominal = Math.abs(gapReal) * inflationFactor;
+        const afterTaxRatio = Math.max(
+          0.1,
+          1 - taxPolicyRates.pensionTax55to69Pct / 100
+        );
+        const neededMonthlyGross = shortfallNominal / afterTaxRatio;
+        const neededCorpus =
+          (neededMonthlyGross * 12) / (personalDivYieldPct / 100);
+        const mRate = psAccum / 100 / 12;
+        const fvFactor =
+          mRate > 0
+            ? (Math.pow(1 + mRate, monthsToRetire) - 1) / mRate
+            : monthsToRetire;
+        if (fvFactor > 0) {
+          extraMonthlyNeeded =
+            Math.ceil(neededCorpus / fvFactor / 10000) * 10000;
+        }
+      }
+      return {
+        ...def,
+        dcAccum,
+        psAccum,
+        npsReal,
+        dcReal,
+        personalReal,
+        totalReal,
+        gapReal,
+        extraMonthlyNeeded,
+      };
+    });
+  }, [
+    npsMonthlyReal,
+    dcPurePrincipal,
+    dcEval,
+    dcBaseAnnualDeposit,
+    dcWageGrowthPct,
+    dcAccumReturnPct,
+    dcPayoutReturnPct,
+    dcPayoutYears,
+    dcServiceYears,
+    dcCurrentYearDeposited,
+    personalPrincipal,
+    personalEval,
+    personalMonthlyAdd,
+    personalIsaTransfer,
+    personalAccumReturnPct,
+    personalDivYieldPct,
+    separateTaxLimit,
+    taxPolicyRates,
+    currentYear,
+    currentMonth,
+    targetMonthlyRealKrw,
+  ]);
+  const conservative = scenarios[0];
+  return (
+    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+            <Activity className="w-4 h-4 text-rose-600" />
+            <span>수익률 · 물가상승률 스트레스 테스트 & 월 300만 원 추가납입 역산</span>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            저성장·고물가(수익률 -2%p · 물가 2.5%) 상황에서도 만 65세 현재가치 월 300만 원을 방어할 수 있는지 점검합니다.
+          </p>
+        </div>
+        <span
+          className={`self-start md:self-auto px-3 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 tabular-nums ${
+            conservative.gapReal >= 0
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-amber-50 text-amber-900 border-amber-200'
+          }`}
+        >
+          {conservative.gapReal >= 0 ? (
+            <>
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>
+                보수적 시나리오도 목표 달성 (+
+                {conservative.gapReal.toLocaleString()}원)
+              </span>
+            </>
+          ) : (
+            <>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+              <span>
+                보수적 방어 필요: 개인연금 월 +
+                {conservative.extraMonthlyNeeded.toLocaleString()}원 증액
+              </span>
+            </>
+          )}
+        </span>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-slate-200">
+        <table className="w-full text-left text-xs md:text-sm">
+          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+            <tr>
+              <th className="py-2.5 px-3.5 whitespace-nowrap">시나리오 (조건)</th>
+              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">DC / 개인 수익률</th>
+              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">국민연금</th>
+              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">DC + 개인</th>
+              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">합산 월 연금 (실질)</th>
+              <th className="py-2.5 px-3.5 text-right whitespace-nowrap">월 300만 대비 / 역산</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200/80 bg-white">
+            {scenarios.map((sc) => (
+              <tr
+                key={sc.key}
+                className={
+                  sc.key === 'base' ? 'bg-blue-50/40' : 'hover:bg-slate-50'
+                }
+              >
+                <td className="py-3 px-3.5 whitespace-nowrap">
+                  <span
+                    className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border ${sc.badgeClass}`}
+                  >
+                    {sc.label}
+                  </span>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {sc.desc}
+                  </div>
+                </td>
+                <td className="py-3 px-3.5 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                  {sc.dcAccum.toFixed(1)}% / {sc.psAccum.toFixed(1)}%
+                </td>
+                <td className="py-3 px-3.5 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                  월 {sc.npsReal.toLocaleString()}원
+                </td>
+                <td className="py-3 px-3.5 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                  월 {(sc.dcReal + sc.personalReal).toLocaleString()}원
+                </td>
+                <td className="py-3 px-3.5 text-right font-bold text-slate-900 text-sm md:text-base tabular-nums whitespace-nowrap">
+                  월 {sc.totalReal.toLocaleString()}원
+                </td>
+                <td className="py-3 px-3.5 text-right tabular-nums whitespace-nowrap">
+                  {sc.gapReal >= 0 ? (
+                    <span className="font-bold text-emerald-700">
+                      +{sc.gapReal.toLocaleString()}원 여유
+                    </span>
+                  ) : (
+                    <div>
+                      <span className="font-bold text-rose-600">
+                        {sc.gapReal.toLocaleString()}원 부족
+                      </span>
+                      {sc.extraMonthlyNeeded > 0 && (
+                        <div className="text-[11px] font-bold text-indigo-700 flex items-center justify-end gap-0.5">
+                          <Calculator className="w-3 h-3" />
+                          <span>
+                            월 +{sc.extraMonthlyNeeded.toLocaleString()}원 적립 시 달성
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/total/UnifiedHoldingsCard.tsx">
+'use client';
+import React, { useState, useMemo } from 'react';
+import {
+  PieChart,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+} from 'lucide-react';
+import { PortfolioHoldingRow } from '@/types/pension';
+import { classifyDcAssetType } from '@/lib/naverStock';
+interface UnifiedHoldingsCardProps {
+  holdings: PortfolioHoldingRow[];
+}
+const ACCOUNT_SHORT_LABEL: Record<string, string> = {
+  DC_SHINHAN: '신한DC',
+  PENSION_SAVINGS_1: '연금1',
+  IRP_PERSONAL: 'IRP',
+  ISA_MIRAE: 'ISA',
+  PENSION_SAVINGS_2: '연금2',
+};
+interface MergedHoldingRow {
+  key: string;
+  ticker: string;
+  productName: string;
+  assetType: '위험자산' | '안전자산';
+  totalEval: number;
+  totalCostBasis: number;
+  totalQty: number;
+  accounts: string[];
+  profit: number;
+  returnPct: number;
+  weightPct: number;
+}
+export default function UnifiedHoldingsCard({
+  holdings,
+}: UnifiedHoldingsCardProps) {
+  const [showAllRows, setShowAllRows] = useState(false);
+  const summary = useMemo(() => {
+    let riskEval = 0;
+    let safeEtfEval = 0;
+    let cashEval = 0;
+    const map = new Map<
+      string,
+      {
+        ticker: string;
+        productName: string;
+        assetType: '위험자산' | '안전자산';
+        totalEval: number;
+        totalCostBasis: number;
+        totalQty: number;
+        accountSet: Set<string>;
+      }
+    >();
+    for (const h of holdings) {
+      if (h.is_cash) {
+        cashEval += Math.max(0, Math.round(Number(h.cash_amount_krw || 0)));
+        continue;
+      }
+      const price = Number(h.current_price) || 0;
+      const qty = Number(h.quantity) || 0;
+      const avgBuy = Math.max(0, Number(h.avg_buy_price) || 0);
+      const evalAmt = Math.round(price * qty);
+      if (evalAmt <= 0 && qty <= 0) continue;
+      const costBasis = avgBuy > 0 ? Math.round(avgBuy * qty) : 0;
+      const resolvedType =
+        h.asset_type === '안전자산' || h.asset_type === '위험자산'
+          ? h.asset_type
+          : classifyDcAssetType(h.product_name, false);
+      if (resolvedType === '안전자산') safeEtfEval += evalAmt;
+      else riskEval += evalAmt;
+      const cleanTicker = (h.ticker || '').trim().toUpperCase();
+      const key = cleanTicker || h.product_name.trim();
+      const acctLabel = ACCOUNT_SHORT_LABEL[h.account_code] || h.account_code;
+      const prev = map.get(key);
+      if (prev) {
+        prev.totalEval += evalAmt;
+        prev.totalCostBasis += costBasis;
+        prev.totalQty += qty;
+        prev.accountSet.add(acctLabel);
+      } else {
+        map.set(key, {
+          ticker: cleanTicker,
+          productName: h.product_name,
+          assetType: resolvedType,
+          totalEval: evalAmt,
+          totalCostBasis: costBasis,
+          totalQty: qty,
+          accountSet: new Set([acctLabel]),
+        });
+      }
+    }
+    const totalEval = riskEval + safeEtfEval + cashEval;
+    const rows: MergedHoldingRow[] = Array.from(map.entries())
+      .map(([key, item]) => {
+        const profit =
+          item.totalCostBasis > 0 ? item.totalEval - item.totalCostBasis : 0;
+        const returnPct =
+          item.totalCostBasis > 0 ? (profit / item.totalCostBasis) * 100 : 0;
+        const weightPct =
+          totalEval > 0 ? (item.totalEval / totalEval) * 100 : 0;
+        return {
+          key,
+          ticker: item.ticker,
+          productName: item.productName,
+          assetType: item.assetType,
+          totalEval: item.totalEval,
+          totalCostBasis: item.totalCostBasis,
+          totalQty: item.totalQty,
+          accounts: Array.from(item.accountSet),
+          profit,
+          returnPct,
+          weightPct,
+        };
+      })
+      .sort((a, b) => b.totalEval - a.totalEval);
+    const riskPct = totalEval > 0 ? (riskEval / totalEval) * 100 : 0;
+    const safeEtfPct = totalEval > 0 ? (safeEtfEval / totalEval) * 100 : 0;
+    const cashPct = totalEval > 0 ? (cashEval / totalEval) * 100 : 0;
+    const topSingleRow = rows[0] || null;
+    return {
+      totalEval,
+      riskEval,
+      safeEtfEval,
+      cashEval,
+      riskPct,
+      safeEtfPct,
+      cashPct,
+      rows,
+      topSingleRow,
+    };
+  }, [holdings]);
+  if (summary.totalEval === 0 && summary.rows.length === 0) {
+    return null;
+  }
+  const displayedRows = showAllRows ? summary.rows : summary.rows.slice(0, 6);
+  return (
+    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+          <PieChart className="w-4 h-4 text-indigo-600" />
+          <span>전 계좌 통합 종목(티커) 합산 & 자산군 집중도</span>
+        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          {summary.topSingleRow && summary.topSingleRow.weightPct >= 35 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+              <AlertTriangle className="w-3 h-3" />
+              <span>
+                단일 종목 최대 비중 {summary.topSingleRow.weightPct.toFixed(1)}%
+              </span>
+            </span>
+          )}
+          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+            고유 종목 {summary.rows.length}개 · 금융자산 총{' '}
+            {summary.totalEval.toLocaleString()}원
+          </span>
+        </div>
+      </div>
+      {/* 전 계좌 위험/안전/현금 통합 비중 바 */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+          <div className="flex flex-wrap items-center gap-3 font-bold">
+            <span className="text-rose-700">
+              위험자산 {summary.riskPct.toFixed(1)}% (
+              {summary.riskEval.toLocaleString()}원)
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-emerald-700">
+              안전자산 ETF {summary.safeEtfPct.toFixed(1)}% (
+              {summary.safeEtfEval.toLocaleString()}원)
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-sky-700">
+              현금성 대기자산 {summary.cashPct.toFixed(1)}% (
+              {summary.cashEval.toLocaleString()}원)
+            </span>
+          </div>
+        </div>
+        <div className="h-3.5 w-full rounded-full bg-slate-200 overflow-hidden flex">
+          <div
+            className="h-full bg-rose-500 transition-all duration-300"
+            style={{ width: `${summary.riskPct}%` }}
+            title="위험자산"
+          />
+          <div
+            className="h-full bg-emerald-500 transition-all duration-300"
+            style={{ width: `${summary.safeEtfPct}%` }}
+            title="안전자산 ETF"
+          />
+          <div
+            className="h-full bg-sky-500 transition-all duration-300"
+            style={{ width: `${summary.cashPct}%` }}
+            title="현금성 대기자산"
+          />
+        </div>
+      </div>
+      {/* 종목 합산 테이블 */}
+      {summary.rows.length > 0 && (
+        <div className="space-y-2">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-xs md:text-sm">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                <tr>
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">종목명 (코드)</th>
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">분산 계좌</th>
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">자산구분</th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">합산 평가액</th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">합산 손익</th>
+                  <th className="py-2.5 px-3.5 text-right whitespace-nowrap">전체 비중</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 bg-white">
+                {displayedRows.map((row) => (
+                  <tr key={row.key} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3.5 font-semibold text-slate-900 min-w-[180px]">
+                      <span>{row.productName}</span>
+                      {row.ticker && (
+                        <span className="ml-1.5 font-mono text-[11px] font-normal text-slate-500">
+                          {row.ticker}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3.5 whitespace-nowrap">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {row.accounts.map((acc) => (
+                          <span
+                            key={acc}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700"
+                          >
+                            {acc}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3.5 whitespace-nowrap">
+                      <span
+                        className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                          row.assetType === '안전자산'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {row.assetType}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      {row.totalEval.toLocaleString()}원
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right tabular-nums whitespace-nowrap">
+                      {row.totalCostBasis > 0 ? (
+                        <span
+                          className={`font-bold ${
+                            row.profit >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-600'
+                          }`}
+                        >
+                          {row.returnPct >= 0 ? '+' : ''}
+                          {row.returnPct.toFixed(1)}%
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 text-xs">-</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-bold text-indigo-700 tabular-nums whitespace-nowrap">
+                      {row.weightPct.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {summary.rows.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAllRows((v) => !v)}
+              className="w-full py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600 flex items-center justify-center gap-1 transition cursor-pointer"
+            >
+              {showAllRows ? (
+                <>
+                  <span>상위 6개 종목만 접기</span>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  <span>전체 {summary.rows.length}개 종목 모두 보기</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+</file>
+
+</files>

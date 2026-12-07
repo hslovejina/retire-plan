@@ -1,0 +1,2517 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+The content has been processed where comments have been removed, empty lines have been removed.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Code comments have been removed from supported file types
+- Empty lines have been removed from all files
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  lib/
+    accountSync.ts
+    csvExport.ts
+    dateUtils.ts
+    db.ts
+    dcTaxUtils.ts
+    naverStock.ts
+    npsUtils.ts
+    personalPensionUtils.ts
+    policyDetector.ts
+    policyUtils.ts
+    snapshotUtils.ts
+    spousePensionUtils.ts
+    txUtils.ts
+    useLedgerFilter.ts
+    usePersistentState.ts
+  types/
+    pension.ts
+tsconfig.json
+vercel.json
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/lib/accountSync.ts">
+import { sql } from '@/lib/db';
+import { BASE_NPS_FIXED_PRINCIPAL } from '@/lib/npsUtils';
+export const INVEST_ACCOUNT_CODES = [
+  'DC_SHINHAN',
+  'PENSION_SAVINGS_1',
+  'IRP_PERSONAL',
+  'ISA_MIRAE',
+  'PENSION_SAVINGS_2',
+] as const;
+export type InvestAccountCode = (typeof INVEST_ACCOUNT_CODES)[number];
+export const ACCOUNT_LABEL_MAP: Record<InvestAccountCode, string> = {
+  DC_SHINHAN: '신한은행 DC',
+  PENSION_SAVINGS_1: '연금저축1',
+  IRP_PERSONAL: '개인형 IRP',
+  ISA_MIRAE: '중개형 ISA',
+  PENSION_SAVINGS_2: '연금저축2',
+};
+export function isValidInvestAccount(code: string): code is InvestAccountCode {
+  return (INVEST_ACCOUNT_CODES as readonly string[]).includes(code);
+}
+export async function syncAccountPrincipal(accountCode: InvestAccountCode) {
+  const rows = await sql`
+    SELECT COALESCE(SUM(amount_krw), 0) AS total_principal
+    FROM transactions
+    WHERE account_code = ${accountCode}
+      AND tx_type NOT LIKE '배당%'
+      AND tx_type NOT LIKE '이자%'
+  `;
+  const totalPrincipal = Math.max(0, Number(rows[0]?.total_principal || 0));
+  if (accountCode === 'ISA_MIRAE') {
+    await sql`
+      UPDATE accounts
+      SET principal_krw = ${totalPrincipal},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE account_code IN ('ISA_MIRAE', 'ISA_MAIN', 'ISA_BROKERAGE')
+    `;
+  } else {
+    await sql`
+      UPDATE accounts
+      SET principal_krw = ${totalPrincipal},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE account_code = ${accountCode}
+    `;
+  }
+}
+// 투자 계좌(3·4·5번 탭) 현재 평가금액 동기화 (보유 종목 + 현금성 대기자산)
+export async function syncAccountBalance(accountCode: InvestAccountCode) {
+  const rows = await sql`
+    SELECT
+      COALESCE(
+        SUM(
+          CASE
+            WHEN is_cash = TRUE THEN cash_amount_krw
+            ELSE ROUND(current_price * quantity)
+          END
+        ),
+        0
+      ) AS total_balance
+    FROM portfolio_holdings
+    WHERE account_code = ${accountCode}
+  `;
+  const totalBalance = Number(rows[0]?.total_balance || 0);
+  if (accountCode === 'ISA_MIRAE') {
+    await sql`
+      UPDATE accounts
+      SET current_balance_krw = ${totalBalance},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE account_code IN ('ISA_MIRAE', 'ISA_MAIN', 'ISA_BROKERAGE')
+    `;
+  } else {
+    await sql`
+      UPDATE accounts
+      SET current_balance_krw = ${totalBalance},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE account_code = ${accountCode}
+    `;
+  }
+}
+// 1층 국민연금 누적 원금 동기화
+export async function syncNpsAccountPrincipal() {
+  const sumRows = await sql`
+    SELECT COALESCE(SUM(amount_krw), 0) AS added_total
+    FROM transactions
+    WHERE account_code = 'NPS_MAIN'
+  `;
+  const addedTotal = Number(sumRows[0]?.added_total || 0);
+  const newTotalPrincipal = BASE_NPS_FIXED_PRINCIPAL + addedTotal;
+  await sql`
+    UPDATE accounts
+    SET principal_krw = ${newTotalPrincipal},
+        current_balance_krw = ${newTotalPrincipal},
+        updated_at = CURRENT_TIMESTAMP
+    WHERE account_code = 'NPS_MAIN'
+  `;
+}
+</file>
+
+<file path="src/lib/csvExport.ts">
+import {
+  AccountRow,
+  AssetSnapshotRow,
+  IsaCycleRow,
+  MilestoneRow,
+  PolicyRuleRow,
+  PortfolioHoldingRow,
+  SpouseUnitChangeRow,
+  TransactionRow,
+} from '@/types/pension';
+import { formatTxDate, getTodayDateStr } from '@/lib/dateUtils';
+const ACCOUNT_NAME_MAP: Record<string, string> = {
+  NPS_MAIN: '1층 국민연금',
+  DC_SHINHAN: '2층 신한은행 DC',
+  PENSION_SAVINGS_1: '3층 미래에셋 연금저축1',
+  IRP_PERSONAL: '3층 미래에셋 개인형 IRP',
+  ISA_MIRAE: '비상금 미래에셋 중개형 ISA',
+  PENSION_SAVINGS_2: '학자금 미래에셋 연금저축2',
+};
+function escapeCsvCell(
+  val: string | number | boolean | null | undefined
+): string {
+  const str = val === null || val === undefined ? '' : String(val);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+function triggerCsvDownload(
+  filename: string,
+  headers: string[],
+  rows: (string | number)[][]
+) {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ];
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+export function exportTransactionsCsv(transactions: TransactionRow[]) {
+  const today = getTodayDateStr();
+  const headers = [
+    '거래일자',
+    '계좌코드',
+    '계좌명',
+    '구분',
+    '과세코드',
+    '금액(원)',
+    '비고',
+  ];
+  const rows = transactions.map((tx) => [
+    formatTxDate(tx.tx_date),
+    tx.account_code,
+    ACCOUNT_NAME_MAP[tx.account_code] || tx.account_code,
+    tx.tx_type,
+    tx.tax_tag,
+    Number(tx.amount_krw || 0),
+    tx.memo || '',
+  ]);
+  triggerCsvDownload(`retire-plan_원장백업_${today}.csv`, headers, rows);
+}
+export function exportHoldingsCsv(holdings: PortfolioHoldingRow[]) {
+  const today = getTodayDateStr();
+  const headers = [
+    '계좌코드',
+    '계좌명',
+    '자산구분',
+    '상품명',
+    '종목코드',
+    '현재가(원)',
+    '평균매입단가(원)',
+    '보유수량',
+    '평가금액(원)',
+    '매입금액(원)',
+    '평가손익(원)',
+    '수익률(%)',
+  ];
+  const rows = holdings.map((h) => {
+    const isCash = Boolean(h.is_cash);
+    const currentPrice = isCash ? 1 : Number(h.current_price || 0);
+    const avgBuyPrice = isCash ? 0 : Number(h.avg_buy_price || 0);
+    const qty = isCash ? 0 : Number(h.quantity || 0);
+    const evalAmt = isCash
+      ? Math.max(0, Math.round(Number(h.cash_amount_krw || 0)))
+      : Math.round(currentPrice * qty);
+    const costBasis =
+      !isCash && avgBuyPrice > 0 ? Math.round(avgBuyPrice * qty) : 0;
+    const profit = costBasis > 0 ? evalAmt - costBasis : 0;
+    const returnPct =
+      costBasis > 0 ? Number(((profit / costBasis) * 100).toFixed(2)) : 0;
+    return [
+      h.account_code,
+      ACCOUNT_NAME_MAP[h.account_code] || h.account_code,
+      h.asset_type,
+      h.product_name,
+      h.ticker || '-',
+      currentPrice,
+      avgBuyPrice,
+      qty,
+      evalAmt,
+      costBasis,
+      profit,
+      returnPct,
+    ];
+  });
+  triggerCsvDownload(`retire-plan_포트폴리오백업_${today}.csv`, headers, rows);
+}
+export function exportSpouseUnitChangesCsv(changes: SpouseUnitChangeRow[]) {
+  const today = getTodayDateStr();
+  const headers = [
+    '적용연월',
+    '증설(증감)구좌',
+    '변경후총구좌',
+    '변경후월납입액(원)',
+    '비고',
+  ];
+  const rows = changes.map((c) => [
+    c.effective_ym,
+    Number(c.added_units || 0),
+    Number(c.total_units || 0),
+    Number(c.monthly_amount_krw || 0),
+    c.memo || '',
+  ]);
+  triggerCsvDownload(`retire-plan_배우자구좌백업_${today}.csv`, headers, rows);
+}
+export function exportFullBackupJson(payload: {
+  accounts: AccountRow[];
+  transactions: TransactionRow[];
+  holdings: PortfolioHoldingRow[];
+  isaCycles: IsaCycleRow[];
+  milestones: MilestoneRow[];
+  policyRules: PolicyRuleRow[];
+  spouseUnitChanges: SpouseUnitChangeRow[];
+  assetSnapshots?: AssetSnapshotRow[];
+}) {
+  const today = getTodayDateStr();
+  const backupData = {
+    app: 'retire-plan',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    counts: {
+      accounts: payload.accounts.length,
+      transactions: payload.transactions.length,
+      holdings: payload.holdings.length,
+      isaCycles: payload.isaCycles.length,
+      milestones: payload.milestones.length,
+      policyRules: payload.policyRules.length,
+      spouseUnitChanges: payload.spouseUnitChanges.length,
+      assetSnapshots: payload.assetSnapshots?.length ?? 0,
+    },
+    data: {
+      ...payload,
+      assetSnapshots: payload.assetSnapshots ?? [],
+    },
+  };
+  const jsonContent = JSON.stringify(backupData, null, 2);
+  const blob = new Blob([jsonContent], {
+    type: 'application/json;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `retire-plan_전체백업_${today}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+</file>
+
+<file path="src/lib/dateUtils.ts">
+export function getTodayDateStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+export function getKstTodayDateStr(): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}`;
+}
+export function formatTxDate(val: string | Date): string {
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+    return val;
+  }
+  const d = new Date(val);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+export function addYearsToDateStr(dateStr: string, years: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y + years, m - 1, d);
+  const ny = dt.getFullYear();
+  const nm = String(dt.getMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+export function addDaysToDateStr(dateStr: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  const ny = dt.getFullYear();
+  const nm = String(dt.getMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+</file>
+
+<file path="src/lib/db.ts">
+import { neon } from '@neondatabase/serverless';
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL 환경변수가 .env.local에 설정되지 않았습니다.');
+}
+export const sql = neon(process.env.DATABASE_URL);
+</file>
+
+<file path="src/lib/dcTaxUtils.ts">
+import { PolicyRuleRow } from '@/types/pension';
+import { getPolicyValue } from '@/lib/policyUtils';
+export interface DcTaxPolicyRates {
+  reduction1to10Pct: number;
+  reduction11to20Pct: number;
+  reduction21PlusPct: number;
+  pensionTax55to69Pct: number;
+  pensionTax70to79Pct: number;
+  pensionTax80PlusPct: number;
+}
+export function getDcTaxPolicyRates(
+  policyRules: PolicyRuleRow[],
+  targetYear: number
+): DcTaxPolicyRates {
+  return {
+    reduction1to10Pct: getPolicyValue(
+      policyRules,
+      'DC_RETIRE_TAX_REDUCTION_1_10',
+      targetYear,
+      30
+    ),
+    reduction11to20Pct: getPolicyValue(
+      policyRules,
+      'DC_RETIRE_TAX_REDUCTION_11_20',
+      targetYear,
+      40
+    ),
+    reduction21PlusPct: getPolicyValue(
+      policyRules,
+      'DC_RETIRE_TAX_REDUCTION_21_PLUS',
+      targetYear,
+      50
+    ),
+    pensionTax55to69Pct: getPolicyValue(
+      policyRules,
+      'PENSION_TAX_RATE_55_69',
+      targetYear,
+      5.5
+    ),
+    pensionTax70to79Pct: getPolicyValue(
+      policyRules,
+      'PENSION_TAX_RATE_70_79',
+      targetYear,
+      4.4
+    ),
+    pensionTax80PlusPct: getPolicyValue(
+      policyRules,
+      'PENSION_TAX_RATE_80_PLUS',
+      targetYear,
+      3.3
+    ),
+  };
+}
+export interface LumpSumTaxBreakdown {
+  serviceDeduction: number;
+  convertedSalary: number;
+  convertedDeduction: number;
+  taxBase: number;
+  nationalTax: number;
+  localTax: number;
+  totalLumpSumTax: number;
+  effectiveRate: number;
+}
+export interface PayoutPhaseSummary {
+  phaseLabel: string;
+  ageRangeLabel: string;
+  periodLabel: string;
+  yearsCount: number;
+  avgMonthlyGross: number;
+  avgMonthlyTax: number;
+  avgMonthlyNet: number;
+  taxDetailLabel: string;
+}
+export interface DcSimulationResult {
+  projectedPrincipal: number;
+  projectedEarnings: number;
+  projectedCorpus: number;
+  lumpSumTax: LumpSumTaxBreakdown;
+  payoutYears: number;
+  totalMonths: number;
+  startYm: string;
+  endYm: string;
+  monthlyGross: number;
+  avgMonthlyNet: number;
+  totalGrossReceived: number;
+  totalRetireTaxPaid: number;
+  totalRetireTaxSaved: number;
+  totalEarningsTaxPaid: number;
+  totalAllTaxPaid: number;
+  totalNetReceived: number;
+  phases: PayoutPhaseSummary[];
+}
+export function calcKoreanRetirementTax(
+  retirementPrincipalKrw: number,
+  serviceYears: number
+): LumpSumTaxBreakdown {
+  const principal = Math.max(0, Math.round(retirementPrincipalKrw));
+  const years = Math.max(1, Math.floor(serviceYears));
+  if (principal === 0) {
+    return {
+      serviceDeduction: 0,
+      convertedSalary: 0,
+      convertedDeduction: 0,
+      taxBase: 0,
+      nationalTax: 0,
+      localTax: 0,
+      totalLumpSumTax: 0,
+      effectiveRate: 0,
+    };
+  }
+  let serviceDeduction = 0;
+  if (years <= 5) {
+    serviceDeduction = 1_000_000 * years;
+  } else if (years <= 10) {
+    serviceDeduction = 5_000_000 + 2_000_000 * (years - 5);
+  } else if (years <= 20) {
+    serviceDeduction = 15_000_000 + 2_500_000 * (years - 10);
+  } else {
+    serviceDeduction = 40_000_000 + 3_000_000 * (years - 20);
+  }
+  const convertedSalary = Math.max(
+    0,
+    Math.round(((principal - serviceDeduction) * 12) / years)
+  );
+  let convertedDeduction = 0;
+  if (convertedSalary <= 8_000_000) {
+    convertedDeduction = convertedSalary;
+  } else if (convertedSalary <= 70_000_000) {
+    convertedDeduction = 8_000_000 + (convertedSalary - 8_000_000) * 0.6;
+  } else if (convertedSalary <= 100_000_000) {
+    convertedDeduction = 45_200_000 + (convertedSalary - 70_000_000) * 0.55;
+  } else if (convertedSalary <= 300_000_000) {
+    convertedDeduction = 61_700_000 + (convertedSalary - 100_000_000) * 0.45;
+  } else {
+    convertedDeduction = 151_700_000 + (convertedSalary - 300_000_000) * 0.35;
+  }
+  const taxBase = Math.max(0, Math.round(convertedSalary - convertedDeduction));
+  let convertedTax = 0;
+  if (taxBase <= 14_000_000) {
+    convertedTax = taxBase * 0.06;
+  } else if (taxBase <= 50_000_000) {
+    convertedTax = 840_000 + (taxBase - 14_000_000) * 0.15;
+  } else if (taxBase <= 88_000_000) {
+    convertedTax = 6_240_000 + (taxBase - 50_000_000) * 0.24;
+  } else if (taxBase <= 150_000_000) {
+    convertedTax = 15_360_000 + (taxBase - 88_000_000) * 0.35;
+  } else if (taxBase <= 300_000_000) {
+    convertedTax = 37_060_000 + (taxBase - 150_000_000) * 0.38;
+  } else if (taxBase <= 500_000_000) {
+    convertedTax = 94_060_000 + (taxBase - 300_000_000) * 0.4;
+  } else if (taxBase <= 1_000_000_000) {
+    convertedTax = 174_060_000 + (taxBase - 500_000_000) * 0.42;
+  } else {
+    convertedTax = 384_060_000 + (taxBase - 1_000_000_000) * 0.45;
+  }
+  const nationalTax = Math.round((convertedTax * years) / 12);
+  const localTax = Math.round(nationalTax * 0.1);
+  const totalLumpSumTax = nationalTax + localTax;
+  return {
+    serviceDeduction,
+    convertedSalary,
+    convertedDeduction: Math.round(convertedDeduction),
+    taxBase,
+    nationalTax,
+    localTax,
+    totalLumpSumTax,
+    effectiveRate: principal > 0 ? totalLumpSumTax / principal : 0,
+  };
+}
+export function simulateDcRetirement(params: {
+  currentPrincipalKrw: number;
+  currentBalanceKrw: number;
+  baseAnnualDepositKrw: number;
+  wageGrowthPct: number;
+  accumReturnPct: number;
+  payoutReturnPct: number;
+  payoutYears: number;
+  serviceYears: number;
+  policyRates: DcTaxPolicyRates;
+  currentYear?: number;
+  currentMonth?: number;
+  currentYearDepositedKrw?: number;
+}): DcSimulationResult {
+  const {
+    currentPrincipalKrw,
+    currentBalanceKrw,
+    baseAnnualDepositKrw,
+    wageGrowthPct,
+    accumReturnPct,
+    payoutReturnPct,
+    payoutYears,
+    serviceYears,
+    policyRates,
+  } = params;
+  const retireYear = 2044;
+  const now = new Date();
+  const nowYear = params.currentYear ?? now.getFullYear();
+  const nowMonth = params.currentMonth ?? now.getMonth() + 1;
+  const cleanBaseAnnualDeposit = Math.max(0, Math.round(baseAnnualDepositKrw));
+  const depositedThisYear = Math.max(
+    0,
+    Math.round(params.currentYearDepositedKrw ?? cleanBaseAnnualDeposit)
+  );
+  let projectedPrincipal = Math.max(0, Math.round(currentPrincipalKrw));
+  let projectedCorpus = Math.max(0, Math.round(currentBalanceKrw));
+  const wageRate = wageGrowthPct / 100;
+  const accumRate = accumReturnPct / 100;
+  let wageGrowthStartIdx = 0;
+  if (nowYear < retireYear) {
+    const remainingMonthsInCurrentYear = Math.max(0, 12 - nowMonth);
+    if (remainingMonthsInCurrentYear > 0) {
+      const compoundWeight = remainingMonthsInCurrentYear / 12;
+      const isCurrentYearDone =
+        cleanBaseAnnualDeposit === 0 ||
+        depositedThisYear >= cleanBaseAnnualDeposit * 0.7;
+      const remainingDeposit = isCurrentYearDone
+        ? 0
+        : Math.max(0, cleanBaseAnnualDeposit - depositedThisYear);
+      projectedPrincipal += remainingDeposit;
+      projectedCorpus =
+        projectedCorpus * Math.pow(1 + accumRate, compoundWeight) +
+        remainingDeposit * Math.pow(1 + accumRate, compoundWeight * 0.5);
+      if (remainingDeposit > 0) {
+        wageGrowthStartIdx = 1;
+      }
+    }
+  } else if (nowYear === retireYear) {
+    const remainingMonthsToRetire = Math.max(0, 8 - nowMonth);
+    if (remainingMonthsToRetire > 0) {
+      const compoundWeight = remainingMonthsToRetire / 12;
+      const retireYearTarget = Math.round(cleanBaseAnnualDeposit * (8 / 12));
+      const isRetireYearDone =
+        retireYearTarget === 0 || depositedThisYear >= retireYearTarget * 0.7;
+      const remainingDeposit = isRetireYearDone
+        ? 0
+        : Math.max(0, retireYearTarget - depositedThisYear);
+      projectedPrincipal += remainingDeposit;
+      projectedCorpus =
+        projectedCorpus * Math.pow(1 + accumRate, compoundWeight) +
+        remainingDeposit * Math.pow(1 + accumRate, compoundWeight * 0.5);
+    }
+  }
+  for (let y = nowYear + 1; y <= retireYear; y += 1) {
+    const idx = y - (nowYear + 1) + wageGrowthStartIdx;
+    const isRetireYear = y === retireYear;
+    const yearWeight = isRetireYear ? 8 / 12 : 1;
+    const deposit = Math.round(
+      cleanBaseAnnualDeposit * Math.pow(1 + wageRate, idx) * yearWeight
+    );
+    projectedPrincipal += deposit;
+    projectedCorpus =
+      projectedCorpus * Math.pow(1 + accumRate, yearWeight) +
+      deposit * Math.pow(1 + accumRate, yearWeight * 0.5);
+  }
+  projectedCorpus = Math.round(projectedCorpus);
+  const projectedEarnings = Math.max(0, projectedCorpus - projectedPrincipal);
+  const lumpSumTax = calcKoreanRetirementTax(projectedPrincipal, serviceYears);
+  const safePayoutYears = Math.max(10, Math.min(35, Math.floor(payoutYears)));
+  const totalMonths = safePayoutYears * 12;
+  const monthlyRate = payoutReturnPct / 100 / 12;
+  const monthlyGross =
+    projectedCorpus <= 0
+      ? 0
+      : monthlyRate <= 0
+      ? Math.round(projectedCorpus / totalMonths)
+      : Math.round(
+          (projectedCorpus * monthlyRate) /
+            (1 - Math.pow(1 + monthlyRate, -totalMonths))
+        );
+  const startAge = 65;
+  let remainingPrincipal = projectedPrincipal;
+  let totalRetireTaxPaid = 0;
+  let totalRetireTaxSaved = 0;
+  let totalEarningsTaxPaid = 0;
+  interface YearRow {
+    yearNo: number;
+    age: number;
+    gross: number;
+    tax: number;
+    net: number;
+    hasPrincipal: boolean;
+    hasEarnings: boolean;
+    reductionPct: number;
+    pensionTaxPct: number;
+  }
+  const yearlyRows: YearRow[] = [];
+  for (let yearNo = 1; yearNo <= safePayoutYears; yearNo += 1) {
+    const age = startAge + yearNo - 1;
+    const annualGross = monthlyGross * 12;
+    const principalDrawn = Math.min(remainingPrincipal, annualGross);
+    remainingPrincipal = Math.max(0, remainingPrincipal - principalDrawn);
+    const earningsDrawn = Math.max(0, annualGross - principalDrawn);
+    const reductionPct =
+      yearNo <= 10
+        ? policyRates.reduction1to10Pct
+        : yearNo <= 20
+        ? policyRates.reduction11to20Pct
+        : policyRates.reduction21PlusPct;
+    const pensionTaxPct =
+      age <= 69
+        ? policyRates.pensionTax55to69Pct
+        : age <= 79
+        ? policyRates.pensionTax70to79Pct
+        : policyRates.pensionTax80PlusPct;
+    const rawRetireTax = principalDrawn * lumpSumTax.effectiveRate;
+    const retireTaxPaid = Math.round(rawRetireTax * (1 - reductionPct / 100));
+    const retireTaxSaved = Math.round(rawRetireTax * (reductionPct / 100));
+    const earningsTaxPaid = Math.round(earningsDrawn * (pensionTaxPct / 100));
+    totalRetireTaxPaid += retireTaxPaid;
+    totalRetireTaxSaved += retireTaxSaved;
+    totalEarningsTaxPaid += earningsTaxPaid;
+    const annualTax = retireTaxPaid + earningsTaxPaid;
+    yearlyRows.push({
+      yearNo,
+      age,
+      gross: annualGross,
+      tax: annualTax,
+      net: annualGross - annualTax,
+      hasPrincipal: principalDrawn > 0,
+      hasEarnings: earningsDrawn > 0,
+      reductionPct,
+      pensionTaxPct,
+    });
+  }
+  const buckets = [
+    { start: 1, end: Math.min(10, safePayoutYears), label: '1~10년차' },
+    { start: 11, end: Math.min(20, safePayoutYears), label: '11~20년차' },
+    { start: 21, end: safePayoutYears, label: `21~${safePayoutYears}년차` },
+  ].filter((b) => b.start <= b.end);
+  const phases: PayoutPhaseSummary[] = buckets.map((b) => {
+    const slice = yearlyRows.filter(
+      (r) => r.yearNo >= b.start && r.yearNo <= b.end
+    );
+    const yearsCount = slice.length;
+    const sumGross = slice.reduce((s, r) => s + r.gross, 0);
+    const sumTax = slice.reduce((s, r) => s + r.tax, 0);
+    const sumNet = slice.reduce((s, r) => s + r.net, 0);
+    const hasPrincipal = slice.some((r) => r.hasPrincipal);
+    const hasEarnings = slice.some((r) => r.hasEarnings);
+    const reductionPct = slice[0]?.reductionPct ?? 30;
+    const minPenRate = Math.min(...slice.map((r) => r.pensionTaxPct));
+    const maxPenRate = Math.max(...slice.map((r) => r.pensionTaxPct));
+    const penRateText =
+      minPenRate === maxPenRate
+        ? `${minPenRate}%`
+        : `${minPenRate}~${maxPenRate}%`;
+    let taxDetailLabel = '';
+    if (hasPrincipal && hasEarnings) {
+      taxDetailLabel = `원금(퇴직세 ${reductionPct}% 감면) → 수익(연금세 ${penRateText})`;
+    } else if (hasPrincipal) {
+      taxDetailLabel = `퇴직금 원금 인출 (퇴직소득세 ${reductionPct}% 감면)`;
+    } else {
+      taxDetailLabel = `운용수익 인출 (연금소득세 ${penRateText})`;
+    }
+    const startCalendarYear = 2044 + (b.start - 1);
+    const endCalendarYear = 2044 + b.end;
+    return {
+      phaseLabel: b.label,
+      ageRangeLabel: `만 ${startAge + b.start - 1}세 – 만 ${startAge + b.end - 1}세`,
+      periodLabel: `${startCalendarYear}.09 – ${endCalendarYear}.08`,
+      yearsCount,
+      avgMonthlyGross: Math.round(sumGross / (yearsCount * 12)),
+      avgMonthlyTax: Math.round(sumTax / (yearsCount * 12)),
+      avgMonthlyNet: Math.round(sumNet / (yearsCount * 12)),
+      taxDetailLabel,
+    };
+  });
+  const totalGrossReceived = monthlyGross * totalMonths;
+  const totalAllTaxPaid = totalRetireTaxPaid + totalEarningsTaxPaid;
+  const totalNetReceived = totalGrossReceived - totalAllTaxPaid;
+  return {
+    projectedPrincipal,
+    projectedEarnings,
+    projectedCorpus,
+    lumpSumTax,
+    payoutYears: safePayoutYears,
+    totalMonths,
+    startYm: '2044년 9월',
+    endYm: `${2044 + safePayoutYears}년 8월`,
+    monthlyGross,
+    avgMonthlyNet: Math.round(totalNetReceived / totalMonths),
+    totalGrossReceived,
+    totalRetireTaxPaid,
+    totalRetireTaxSaved,
+    totalEarningsTaxPaid,
+    totalAllTaxPaid,
+    totalNetReceived,
+    phases,
+  };
+}
+</file>
+
+<file path="src/lib/naverStock.ts">
+export interface NaverQuoteResult {
+  success: boolean;
+  ticker: string;
+  stockName: string;
+  currentPrice: number;
+  assetType: '위험자산' | '안전자산';
+  message?: string;
+}
+export function classifyDcAssetType(
+  productName: string,
+  isCash = false
+): '위험자산' | '안전자산' {
+  if (isCash) return '안전자산';
+  const normalized = productName.replace(/\s+/g, '');
+  const safePattern =
+    /(현금|대기자산|예수금|정기예금|예금|원리금|MMF|RP|머니마켓|채권|국채|국고채|미국채|회사채|종합채|단기채|혼합|TDF|TRF|CD금리|KOFR|SOFR|금리액티브|통안)/i;
+  return safePattern.test(normalized) ? '안전자산' : '위험자산';
+}
+function parsePriceNumber(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const num = Number(val.replace(/,/g, '').trim());
+    return Number.isFinite(num) ? num : 0;
+  }
+  return 0;
+}
+/**
+ * 네이버증권 실시간 시세 조회 (국내 상장 ETF·주식 6자리 종목코드)
+ */
+export async function fetchNaverStockQuote(rawTicker: string): Promise<NaverQuoteResult> {
+  const ticker = rawTicker.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (!ticker || ticker.length < 5) {
+    return {
+      success: false,
+      ticker,
+      stockName: '',
+      currentPrice: 0,
+      assetType: '위험자산',
+      message: '종목코드 6자리를 정확히 입력해 주세요. (예: 069500)',
+    };
+  }
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    Referer: 'https://m.stock.naver.com/',
+  };
+  try {
+    const res = await fetch(
+      `https://polling.finance.naver.com/api/realtime/domestic/stock/${encodeURIComponent(
+        ticker
+      )}`,
+      {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const first = data?.datas?.[0];
+      const price = parsePriceNumber(first?.closePriceRaw ?? first?.closePrice);
+      const name = typeof first?.stockName === 'string' ? first.stockName.trim() : '';
+      if (price > 0) {
+        return {
+          success: true,
+          ticker,
+          stockName: name || ticker,
+          currentPrice: price,
+          assetType: classifyDcAssetType(name || ''),
+        };
+      }
+    }
+  } catch {
+    // 2순위 API로 자동 전환
+  }
+  // 2순위: 네이버 모바일 증권 기본정보 API (장 마감/휴장일 백업)
+  try {
+    const res = await fetch(
+      `https://m.stock.naver.com/api/stock/${encodeURIComponent(ticker)}/basic`,
+      {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const price = parsePriceNumber(data?.closePrice);
+      const name = typeof data?.stockName === 'string' ? data.stockName.trim() : '';
+      if (price > 0) {
+        return {
+          success: true,
+          ticker,
+          stockName: name || ticker,
+          currentPrice: price,
+          assetType: classifyDcAssetType(name || ''),
+        };
+      }
+    }
+  } catch {
+    // 오류 반환 처리
+  }
+  return {
+    success: false,
+    ticker,
+    stockName: '',
+    currentPrice: 0,
+    assetType: '위험자산',
+    message: `종목코드(${ticker})의 네이버증권 시세를 찾지 못했습니다. 코드를 다시 확인해 주세요.`,
+  };
+}
+</file>
+
+<file path="src/lib/npsUtils.ts">
+import { PolicyRuleRow, TransactionRow } from '@/types/pension';
+import { getPolicyValue } from '@/lib/policyUtils';
+import { formatTxDate } from '@/lib/dateUtils';
+export const BASE_NPS_FIXED_MONTHS = 66;
+export const BASE_NPS_FIXED_PRINCIPAL = 20752500;
+export const REMAINING_NPS_MONTHS_FROM_2026_10 = 155;
+export const PAST_66M_INCOME_SUM = 239407427;
+export const CHILDBIRTH_CREDIT_MONTHS = 12;
+export const NOMINAL_FACTOR_2044 = 1.428246;
+export const ANNUAL_INFLATION_RATE = 0.02;
+export const DEFERRAL_ANNUAL_BONUS = 0.072;
+export function parseChunapMonths(tx: TransactionRow): number {
+  const tagMatch = tx.tax_tag?.match(/(\d+)/);
+  if (tagMatch) return Number(tagMatch[1]);
+  const memoMatch = tx.memo?.match(/(\d+)\s*개월/);
+  if (memoMatch) return Number(memoMatch[1]);
+  return 0;
+}
+export interface NpsSimulationResult {
+  savedMonthlyMonths: number;
+  savedMonthlyPrincipal: number;
+  savedChunapMonths: number;
+  savedChunapPrincipal: number;
+  savedExtraPrincipal: number;
+  currentTotalMonths: number;
+  currentTotalPrincipal: number;
+  futureRemainingMonths: number;
+  futureProjectedPrincipal: number;
+  finalTotalPrincipalAt60: number;
+  projectedBValue221: number;
+  projectedBValue228: number;
+  projectedBValueActual: number;
+  actualRecognizedMonths: number;
+  actualPayRatioPct: string;
+  monthly221RealExact: number;
+  monthly221Nominal2044: number;
+  monthly240RealA: number;
+  monthly240NominalA: number;
+  monthly240RealB: number;
+  monthly240NominalB: number;
+  monthlyActualReal: number;
+  monthlyActualNominal: number;
+}
+export function calculateNpsSimulation(params: {
+  monthlyTransactions: TransactionRow[];
+  chunapTransactions: TransactionRow[];
+  policyRules: PolicyRuleRow[];
+  monthlyTotalContribution100: number;
+  estimatedStandardMonthlyIncome: number;
+  activeAValue: number;
+  activeFormulaFactor: number;
+}): NpsSimulationResult {
+  const {
+    monthlyTransactions,
+    chunapTransactions,
+    policyRules,
+    monthlyTotalContribution100,
+    estimatedStandardMonthlyIncome,
+    activeAValue,
+    activeFormulaFactor,
+  } = params;
+  const savedMonthlyMonths = monthlyTransactions.length;
+  const savedMonthlyPrincipal = monthlyTransactions.reduce(
+    (sum, tx) => sum + Number(tx.amount_krw),
+    0
+  );
+  const savedMonthlyIncomeSum = monthlyTransactions.reduce((sum, tx) => {
+    const txYear = Number(formatTxDate(tx.tx_date).slice(0, 4)) || 2026;
+    const txRate = getPolicyValue(policyRules, 'NPS_CONTRIBUTION_RATE', txYear, 9.5) / 100;
+    return sum + Math.round(Number(tx.amount_krw) / txRate);
+  }, 0);
+  const savedChunapMonths = chunapTransactions.reduce(
+    (sum, tx) => sum + parseChunapMonths(tx),
+    0
+  );
+  const savedChunapPrincipal = chunapTransactions.reduce(
+    (sum, tx) => sum + Number(tx.amount_krw),
+    0
+  );
+  const savedChunapIncomeSum = chunapTransactions.reduce((sum, tx) => {
+    const txYear = Number(formatTxDate(tx.tx_date).slice(0, 4)) || 2026;
+    const txRate = getPolicyValue(policyRules, 'NPS_CONTRIBUTION_RATE', txYear, 9.5) / 100;
+    return sum + Math.round(Number(tx.amount_krw) / txRate);
+  }, 0);
+  const savedExtraPrincipal = savedMonthlyPrincipal + savedChunapPrincipal;
+  const currentTotalMonths =
+    BASE_NPS_FIXED_MONTHS + savedMonthlyMonths + savedChunapMonths;
+  const currentTotalPrincipal = BASE_NPS_FIXED_PRINCIPAL + savedExtraPrincipal;
+  const futureRemainingMonths = Math.max(
+    0,
+    REMAINING_NPS_MONTHS_FROM_2026_10 - savedMonthlyMonths
+  );
+  const futureProjectedPrincipal =
+    futureRemainingMonths * monthlyTotalContribution100;
+  const finalTotalPrincipalAt60 =
+    currentTotalPrincipal + futureProjectedPrincipal;
+  const total221Months = BASE_NPS_FIXED_MONTHS + REMAINING_NPS_MONTHS_FROM_2026_10;
+  const totalIncomeSum221 =
+    PAST_66M_INCOME_SUM +
+    savedMonthlyIncomeSum +
+    futureRemainingMonths * estimatedStandardMonthlyIncome;
+  const projectedBValue221 = Math.round(totalIncomeSum221 / total221Months);
+  const base20YearFullAt221 =
+    (activeAValue + projectedBValue221) * activeFormulaFactor;
+  const monthly221RealExact = Math.round(
+    base20YearFullAt221 * (total221Months / 240)
+  );
+  const monthly221Nominal2044 = Math.round(
+    monthly221RealExact * NOMINAL_FACTOR_2044
+  );
+  const chunap7MonthsIncome = 7 * 5448000;
+  const projectedBValue228 = Math.round(
+    (totalIncomeSum221 + chunap7MonthsIncome) / (total221Months + 7)
+  );
+  const monthly240RealA = Math.round(
+    (activeAValue + projectedBValue228) * activeFormulaFactor
+  );
+  const monthly240NominalA = Math.round(monthly240RealA * NOMINAL_FACTOR_2044);
+  const monthly240RealB = Math.round(monthly240RealA * 1.0611);
+  const monthly240NominalB = Math.round(monthly240RealB * NOMINAL_FACTOR_2044);
+  const actualRecognizedMonths =
+    total221Months + CHILDBIRTH_CREDIT_MONTHS + savedChunapMonths;
+  const actualPayRatio = actualRecognizedMonths / 240;
+  const actualIncomeDenomMonths = total221Months + savedChunapMonths;
+  const projectedBValueActual = Math.round(
+    (totalIncomeSum221 + savedChunapIncomeSum) / actualIncomeDenomMonths
+  );
+  const monthlyActualReal = Math.round(
+    (activeAValue + projectedBValueActual) * activeFormulaFactor * actualPayRatio
+  );
+  const monthlyActualNominal = Math.round(
+    monthlyActualReal * NOMINAL_FACTOR_2044
+  );
+  return {
+    savedMonthlyMonths,
+    savedMonthlyPrincipal,
+    savedChunapMonths,
+    savedChunapPrincipal,
+    savedExtraPrincipal,
+    currentTotalMonths,
+    currentTotalPrincipal,
+    futureRemainingMonths,
+    futureProjectedPrincipal,
+    finalTotalPrincipalAt60,
+    projectedBValue221,
+    projectedBValue228,
+    projectedBValueActual,
+    actualRecognizedMonths,
+    actualPayRatioPct: (actualPayRatio * 100).toFixed(3),
+    monthly221RealExact,
+    monthly221Nominal2044,
+    monthly240RealA,
+    monthly240NominalA,
+    monthly240RealB,
+    monthly240NominalB,
+    monthlyActualReal,
+    monthlyActualNominal,
+  };
+}
+</file>
+
+<file path="src/lib/personalPensionUtils.ts">
+import { NOMINAL_FACTOR_2044 } from '@/lib/npsUtils';
+export interface PersonalPensionTaxRates {
+  pensionTax55to69Pct: number;
+  pensionTax70to79Pct: number;
+  pensionTax80PlusPct: number;
+}
+export interface PersonalPensionAgeBracket {
+  label: string;
+  period: string;
+  taxRatePct: number;
+  monthlyGross: number;
+  monthlyTax: number;
+  monthlyNetNominal: number;
+  monthlyNetReal: number;
+}
+export interface PersonalPensionSimulationResult {
+  startBalance: number;
+  monthsToRetire: number;
+  projectedCorpus: number;
+  projectedPrincipal: number;
+  projectedEarnings: number;
+  annualGrossDividend: number;
+  monthlyGrossDividend: number;
+  isOverSeparateLimit: boolean;
+  isSeparateTaxSafe: boolean;
+  firstPhaseMonthlyNet: number;
+  firstPhaseMonthlyNetReal: number;
+  ageBrackets: PersonalPensionAgeBracket[];
+}
+export function simulatePersonalPension(params: {
+  currentPrincipalKrw: number;
+  currentEvalKrw: number;
+  monthlyDepositKrw: number;
+  isaTransferKrw: number;
+  accumReturnPct: number;
+  dividendYieldPct: number;
+  separateTaxLimitKrw: number;
+  taxRates: PersonalPensionTaxRates;
+  currentYear?: number;
+  currentMonth?: number;
+}): PersonalPensionSimulationResult {
+  const {
+    currentPrincipalKrw,
+    currentEvalKrw,
+    monthlyDepositKrw,
+    isaTransferKrw,
+    accumReturnPct,
+    dividendYieldPct,
+    separateTaxLimitKrw,
+    taxRates,
+  } = params;
+  const cleanPrincipal = Math.max(0, Math.round(currentPrincipalKrw));
+  const cleanEval = Math.max(0, Math.round(currentEvalKrw));
+  const startBalance = cleanEval > 0 ? cleanEval : cleanPrincipal;
+  const monthlyDeposit = Math.max(0, Math.round(monthlyDepositKrw));
+  const isaTransfer = Math.max(0, Math.round(isaTransferKrw));
+  const now = new Date();
+  const nowYear = params.currentYear ?? now.getFullYear();
+  const nowMonth = params.currentMonth ?? now.getMonth() + 1;
+  const monthsToRetire = Math.max(
+    1,
+    (2044 - nowYear) * 12 + (8 - nowMonth)
+  );
+  const monthlyRate = accumReturnPct / 100 / 12;
+  const fvStart = startBalance * Math.pow(1 + monthlyRate, monthsToRetire);
+  const fvMonthly =
+    monthlyRate > 0
+      ? monthlyDeposit *
+        ((Math.pow(1 + monthlyRate, monthsToRetire) - 1) / monthlyRate)
+      : monthlyDeposit * monthsToRetire;
+  const monthsFromIsa = Math.max(0, (2044 - 2028) * 12);
+  const fvIsa =
+    isaTransfer > 0
+      ? isaTransfer *
+        Math.pow(1 + monthlyRate, Math.min(monthsToRetire, monthsFromIsa))
+      : 0;
+  const projectedCorpus = Math.round(fvStart + fvMonthly + fvIsa);
+  const projectedPrincipal =
+    cleanPrincipal + monthlyDeposit * monthsToRetire + isaTransfer;
+  const projectedEarnings = Math.max(0, projectedCorpus - projectedPrincipal);
+  const annualGrossDividend = Math.round(
+    projectedCorpus * (dividendYieldPct / 100)
+  );
+  const monthlyGrossDividend = Math.round(annualGrossDividend / 12);
+  const isOverSeparateLimit = annualGrossDividend > separateTaxLimitKrw;
+  const ageBrackets: PersonalPensionAgeBracket[] = [
+    {
+      label: '만 65~69세 (초기 5년)',
+      period: '2044.09 – 2049.08',
+      taxRatePct: taxRates.pensionTax55to69Pct,
+    },
+    {
+      label: '만 70~79세 (중기 10년)',
+      period: '2049.09 – 2059.08',
+      taxRatePct: taxRates.pensionTax70to79Pct,
+    },
+    {
+      label: '만 80세 이상 (종신)',
+      period: '2059.09 – 종신',
+      taxRatePct: taxRates.pensionTax80PlusPct,
+    },
+  ].map((b) => {
+    const monthlyTax = Math.round(monthlyGrossDividend * (b.taxRatePct / 100));
+    const monthlyNetNominal = monthlyGrossDividend - monthlyTax;
+    const monthlyNetReal = Math.round(
+      monthlyNetNominal / NOMINAL_FACTOR_2044
+    );
+    return {
+      ...b,
+      monthlyGross: monthlyGrossDividend,
+      monthlyTax,
+      monthlyNetNominal,
+      monthlyNetReal,
+    };
+  });
+  return {
+    startBalance,
+    monthsToRetire,
+    projectedCorpus,
+    projectedPrincipal,
+    projectedEarnings,
+    annualGrossDividend,
+    monthlyGrossDividend,
+    isOverSeparateLimit,
+    isSeparateTaxSafe: !isOverSeparateLimit,
+    firstPhaseMonthlyNet: ageBrackets[0].monthlyNetNominal,
+    firstPhaseMonthlyNetReal: ageBrackets[0].monthlyNetReal,
+    ageBrackets,
+  };
+}
+</file>
+
+<file path="src/lib/policyDetector.ts">
+import { sql } from '@/lib/db';
+import { PolicyRuleRow } from '@/types/pension';
+interface CleanNewsArticle {
+  topic: string;
+  title: string;
+  source: string;
+  url: string;
+  pubDate: string;
+}
+interface DetectedItem {
+  rule_key: string;
+  effective_year: number;
+  category: string;
+  label: string;
+  change_type: 'PARAM_AUTO' | 'LOGIC_NOTICE';
+  proposed_value_num: number;
+  unit: string;
+  summary: string;
+  law_basis: string;
+  source_url: string;
+  confidence_status: '시행확정' | '참고_추진중';
+}
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]*>?/gm, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .trim();
+}
+function extractTag(block: string, tagName: string): string {
+  const regex = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i');
+  const match = block.match(regex);
+  return match ? decodeXmlEntities(match[1]) : '';
+}
+// 1단계: 공개 Google 뉴스 한국어 RSS 4개 주제를 병렬(Promise.all)로 동시 수집
+async function fetchPolicyNewsFromRss(): Promise<{
+  success: boolean;
+  articles: CleanNewsArticle[];
+  errorMessage?: string;
+}> {
+  const searchQueries = [
+    { topic: '국민연금', query: '국민연금 보험료율 A값 기준소득월액 확정 개정 when:180d' },
+    { topic: '퇴직연금', query: '퇴직연금 퇴직소득세 감면율 DC 위험자산 한도 근속연수공제 개정 확정 when:180d' },
+    { topic: '연금세제', query: '연금저축 IRP 세액공제 연금소득세 분리과세 한도 세법개정 확정 when:180d' },
+    { topic: 'ISA', query: '중개형 ISA 비과세 한도 납입한도 개정 확정 when:180d' },
+  ];
+  const results = await Promise.all(
+    searchQueries.map(async ({ topic, query }) => {
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
+        query
+      )}&hl=ko&gl=KR&ceid=KR:ko`;
+      try {
+        const res = await fetch(rssUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; RetirePlanBot/1.0)',
+          },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!res.ok) return [] as CleanNewsArticle[];
+        const xmlText = await res.text();
+        const itemMatches = xmlText.match(/<item>[\s\S]*?<\/item>/gi) || [];
+        return itemMatches.slice(0, 5).map((itemXml) => ({
+          topic,
+          title: extractTag(itemXml, 'title'),
+          source: extractTag(itemXml, 'source') || '언론 보도',
+          url: extractTag(itemXml, 'link'),
+          pubDate: extractTag(itemXml, 'pubDate'),
+        }));
+      } catch {
+        return [] as CleanNewsArticle[];
+      }
+    })
+  );
+  const articles: CleanNewsArticle[] = [];
+  const seenTitles = new Set<string>();
+  for (const list of results) {
+    for (const item of list) {
+      if (!item.title || seenTitles.has(item.title)) continue;
+      seenTitles.add(item.title);
+      articles.push(item);
+    }
+  }
+  if (articles.length === 0) {
+    return {
+      success: false,
+      articles: [],
+      errorMessage:
+        '공개 뉴스 RSS 피드에서 기사를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    };
+  }
+  return { success: true, articles };
+}
+export async function runPolicyDetection() {
+  const startedAt = Date.now();
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      success: false,
+      insertedCount: 0,
+      message: '.env.local에 GEMINI_API_KEY가 설정되어 있지 않습니다.',
+    };
+  }
+  // RSS 수집과 현재 DB 정책 조회를 동시에 실행
+  const [rssResult, currentRulesRaw] = await Promise.all([
+    fetchPolicyNewsFromRss(),
+    sql`SELECT * FROM policy_rules ORDER BY category ASC, rule_key ASC, effective_year DESC`,
+  ]);
+  if (!rssResult.success) {
+    return {
+      success: false,
+      insertedCount: 0,
+      message: rssResult.errorMessage || '뉴스 수집 중 오류가 발생했습니다.',
+    };
+  }
+  const currentRules = currentRulesRaw as unknown as PolicyRuleRow[];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const compactRules = JSON.stringify(
+    currentRules.map((r) => ({
+      k: r.rule_key,
+      y: r.effective_year,
+      c: r.category,
+      l: r.label,
+      v: r.value_num,
+      u: r.unit,
+    }))
+  );
+  const compactNews = JSON.stringify(
+    rssResult.articles.map((a) => ({
+      t: a.topic,
+      h: a.title,
+      u: a.url,
+      d: a.pubDate,
+    }))
+  );
+  const prompt = `오늘:${todayStr}. 대한민국 연금·퇴직소득세·세법 모니터링 AI.
+현재DB(k=rule_key,y=effective_year,c=category,l=label,v=value_num,u=unit):${compactRules}
+최신뉴스(t=주제,h=제목,u=url,d=날짜):${compactNews}
+규칙:
+1. 최신뉴스와 확정 법령 기준으로 현재DB의 rule_key 중 수치가 바뀌었거나 신규 연도 확정값이 나온 항목만 추출(change_type="PARAM_AUTO").
+2. 근속연수공제 구간·과세표준 구간 등 계산식 구조 자체가 개정 확정된 경우 change_type="LOGIC_NOTICE"로 보고.
+3. 추측성 기사 제외. 공포·고시·국회통과는 confidence_status="시행확정", 정부안은 "참고_추진중".
+4. source_url은 최신뉴스의 u 중 가장 관련 높은 링크 그대로 사용.
+5. 현재DB와 (rule_key,effective_year,value_num)이 동일하면 제외. 변경 없으면 [] 반환.
+출력형식(JSON 배열만):
+[{"rule_key":"","effective_year":2027,"category":"퇴직연금","label":"","change_type":"PARAM_AUTO","proposed_value_num":0,"unit":"%","summary":"1문장 요약","law_basis":"근거법령","source_url":"","confidence_status":"시행확정"}]`;
+  const candidateModels = [
+    process.env.GEMINI_MODEL?.trim() || 'gemini-flash-lite-latest',
+    'gemini-flash-latest',
+  ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+  let response: Response | null = null;
+  let lastErrorSummary = '';
+  for (const modelName of candidateModels) {
+    try {
+      const res = await fetch(
+        `https:
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 1024,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+      if (res.ok) {
+        response = res;
+        break;
+      }
+      const rawErr = await res.text();
+      let detailReason = rawErr.slice(0, 160);
+      try {
+        const parsed = JSON.parse(rawErr);
+        if (parsed?.error?.message) {
+          detailReason = parsed.error.message;
+        }
+      } catch {
+      }
+      lastErrorSummary = `(${modelName}, HTTP ${res.status}) ${detailReason}`;
+      if (![404, 429, 500, 503].includes(res.status)) {
+        return {
+          success: false,
+          insertedCount: 0,
+          message: `Gemini 분석 API 호출 실패 ${lastErrorSummary}`,
+        };
+      }
+    } catch {
+      lastErrorSummary = `(${modelName}) 응답 시간 초과`;
+    }
+  }
+  if (!response) {
+    return {
+      success: false,
+      insertedCount: 0,
+      message: `Gemini 분석 API 일시 오류 ${lastErrorSummary}`,
+    };
+  }
+  const data = await response.json();
+  const rawText: string =
+    data?.candidates?.[0]?.content?.parts
+      ?.map((p: { text?: string }) => p.text || '')
+      .join('\n') || '[]';
+  const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+  if (!jsonMatch) {
+    return {
+      success: true,
+      insertedCount: 0,
+      message: `최신 정책 뉴스 ${rssResult.articles.length}건을 점검 완료했습니다(${elapsedSec}초). 현재 DB가 모두 최신 상태입니다.`,
+    };
+  }
+  let detectedList: DetectedItem[] = [];
+  try {
+    detectedList = JSON.parse(jsonMatch[0]);
+  } catch {
+    return {
+      success: false,
+      insertedCount: 0,
+      message: 'AI 분석 결과(JSON) 해석 중 오류가 발생했습니다. 다시 시도해 주세요.',
+    };
+  }
+  let insertedCount = 0;
+  for (const item of detectedList) {
+    if (
+      !item.rule_key ||
+      !item.effective_year ||
+      item.proposed_value_num === undefined
+    ) {
+      continue;
+    }
+    const targetYear = Number(item.effective_year);
+    const proposedVal = Number(item.proposed_value_num);
+    const exactMatch = currentRules.find(
+      (r) =>
+        r.rule_key === item.rule_key && Number(r.effective_year) === targetYear
+    );
+    const latestPrev = currentRules
+      .filter(
+        (r) =>
+          r.rule_key === item.rule_key && Number(r.effective_year) <= targetYear
+      )
+      .sort((a, b) => Number(b.effective_year) - Number(a.effective_year))[0];
+    const existedBefore = Boolean(exactMatch);
+    const currentVal = exactMatch
+      ? Number(exactMatch.value_num)
+      : latestPrev
+      ? Number(latestPrev.value_num)
+      : null;
+    if (exactMatch && Number(exactMatch.value_num) === proposedVal) {
+      continue;
+    }
+    const existingProposal = await sql`
+      SELECT id FROM policy_proposals
+      WHERE rule_key = ${item.rule_key}
+        AND effective_year = ${targetYear}
+        AND proposed_value_num = ${proposedVal}
+        AND status IN ('PENDING', 'REJECTED')
+      LIMIT 1
+    `;
+    if (existingProposal.length > 0) continue;
+    await sql`
+      INSERT INTO policy_proposals (
+        rule_key, effective_year, category, label, change_type,
+        current_value_num, proposed_value_num, unit,
+        summary, law_basis, source_url, confidence_status, status, existed_before
+      )
+      VALUES (
+        ${item.rule_key},
+        ${targetYear},
+        ${item.category || '국민연금'},
+        ${item.label || item.rule_key},
+        ${item.change_type === 'LOGIC_NOTICE' ? 'LOGIC_NOTICE' : 'PARAM_AUTO'},
+        ${currentVal},
+        ${proposedVal},
+        ${item.unit || '원'},
+        ${item.summary || '정책 변경 감지'},
+        ${item.law_basis || '관련 법령 개정'},
+        ${item.source_url || ''},
+        ${item.confidence_status === '참고_추진중' ? '참고_추진중' : '시행확정'},
+        'PENDING',
+        ${existedBefore}
+      )
+    `;
+    insertedCount += 1;
+  }
+  return {
+    success: true,
+    insertedCount,
+    message:
+      insertedCount > 0
+        ? `최신 정책 뉴스 ${rssResult.articles.length}건을 분석해(${elapsedSec}초) 신규 정책 변경안 ${insertedCount}건을 승인 대기함에 등록했습니다.`
+        : `최신 정책 뉴스 ${rssResult.articles.length}건을 점검 완료했습니다(${elapsedSec}초). 현재 DB가 모두 최신 상태입니다.`,
+  };
+}
+</file>
+
+<file path="src/lib/policyUtils.ts">
+import { PolicyRuleRow } from '@/types/pension';
+export function getPolicyValue(
+  rules: PolicyRuleRow[],
+  ruleKey: string,
+  targetYear: number,
+  fallback: number
+): number {
+  const matched = rules
+    .filter((r) => r.rule_key === ruleKey && Number(r.effective_year) <= targetYear)
+    .sort((a, b) => Number(b.effective_year) - Number(a.effective_year));
+  if (matched.length > 0) {
+    return Number(matched[0].value_num);
+  }
+  const anyMatched = rules
+    .filter((r) => r.rule_key === ruleKey)
+    .sort((a, b) => Number(a.effective_year) - Number(b.effective_year));
+  return anyMatched.length > 0 ? Number(anyMatched[0].value_num) : fallback;
+}
+export function formatPolicyNumber(value: number | null | undefined, unit: string): string {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) {
+    return '-';
+  }
+  const num = Number(value);
+  if (unit === '원') {
+    return `${Math.round(num).toLocaleString()}원`;
+  }
+  if (unit === '%') {
+    return `${num}%`;
+  }
+  if (unit === '개월') {
+    return `${num}개월`;
+  }
+  return `${num} (${unit})`;
+}
+</file>
+
+<file path="src/lib/snapshotUtils.ts">
+import { sql } from '@/lib/db';
+import { getKstTodayDateStr } from '@/lib/dateUtils';
+import { BASE_NPS_FIXED_PRINCIPAL } from '@/lib/npsUtils';
+import { isDividendTx, isInterestTx, sumHoldingsEval } from '@/lib/txUtils';
+import {
+  AccountRow,
+  PortfolioHoldingRow,
+  TransactionRow,
+} from '@/types/pension';
+export async function captureCurrentAssetSnapshot(options?: {
+  note?: string;
+  source?: 'manual' | 'cron';
+}) {
+  const snapshotYm = getKstTodayDateStr().slice(0, 7);
+  const [accountsRaw, transactionsRaw, holdingsRaw] = await Promise.all([
+    sql`SELECT account_code, current_balance_krw FROM accounts`,
+    sql`SELECT account_code, tx_type, amount_krw FROM transactions`,
+    sql`SELECT account_code, current_price, quantity, is_cash, cash_amount_krw FROM portfolio_holdings`,
+  ]);
+  const accounts = accountsRaw as unknown as AccountRow[];
+  const transactions = transactionsRaw as unknown as TransactionRow[];
+  const holdings = holdingsRaw as unknown as PortfolioHoldingRow[];
+  const npsAddedPrincipal = transactions
+    .filter((t) => t.account_code === 'NPS_MAIN')
+    .reduce((s, t) => s + Number(t.amount_krw || 0), 0);
+  const npsPrincipal = BASE_NPS_FIXED_PRINCIPAL + npsAddedPrincipal;
+  const dcPurePrincipal = transactions
+    .filter(
+      (t) =>
+        t.account_code === 'DC_SHINHAN' &&
+        !isDividendTx(t.tx_type) &&
+        !isInterestTx(t.tx_type)
+    )
+    .reduce((s, t) => s + Math.abs(Number(t.amount_krw || 0)), 0);
+  const dcAccountFallback = Number(
+    accounts.find((a) => a.account_code === 'DC_SHINHAN')
+      ?.current_balance_krw || 0
+  );
+  const dcEvalRaw = sumHoldingsEval(holdings, 'DC_SHINHAN');
+  const dcEval =
+    dcEvalRaw > 0 ? dcEvalRaw : dcAccountFallback || dcPurePrincipal;
+  const calcPureIn = (code: string) =>
+    Math.max(
+      0,
+      transactions
+        .filter(
+          (t) =>
+            t.account_code === code &&
+            !isDividendTx(t.tx_type) &&
+            !isInterestTx(t.tx_type)
+        )
+        .reduce((s, t) => s + Number(t.amount_krw || 0), 0)
+    );
+  const ps1Principal = calcPureIn('PENSION_SAVINGS_1');
+  const irpPrincipal = calcPureIn('IRP_PERSONAL');
+  const ps1EvalRaw = sumHoldingsEval(holdings, 'PENSION_SAVINGS_1');
+  const irpEvalRaw = sumHoldingsEval(holdings, 'IRP_PERSONAL');
+  const personalEval =
+    (ps1EvalRaw > 0 ? ps1EvalRaw : ps1Principal) +
+    (irpEvalRaw > 0 ? irpEvalRaw : irpPrincipal);
+  const isaPrincipal = calcPureIn('ISA_MIRAE');
+  const ps2Principal = calcPureIn('PENSION_SAVINGS_2');
+  const isaEvalRaw = sumHoldingsEval(holdings, 'ISA_MIRAE');
+  const ps2EvalRaw = sumHoldingsEval(holdings, 'PENSION_SAVINGS_2');
+  const emergencyEval =
+    (isaEvalRaw > 0 ? isaEvalRaw : isaPrincipal) +
+    (ps2EvalRaw > 0 ? ps2EvalRaw : ps2Principal);
+  const investPrincipal =
+    dcPurePrincipal + ps1Principal + irpPrincipal + isaPrincipal + ps2Principal;
+  const investEval = dcEval + personalEval + emergencyEval;
+  const grandTotal = npsPrincipal + investEval;
+  const cleanNote =
+    options?.note?.trim() ||
+    (options?.source === 'cron'
+      ? `${snapshotYm} 매월 1일 자동 스냅샷`
+      : `${snapshotYm} 수동 기록`);
+  await sql`
+    INSERT INTO asset_snapshots (
+      snapshot_ym,
+      nps_principal_krw,
+      dc_eval_krw,
+      personal_eval_krw,
+      emergency_eval_krw,
+      invest_principal_krw,
+      invest_eval_krw,
+      grand_total_krw,
+      note,
+      updated_at
+    )
+    VALUES (
+      ${snapshotYm},
+      ${npsPrincipal},
+      ${dcEval},
+      ${personalEval},
+      ${emergencyEval},
+      ${investPrincipal},
+      ${investEval},
+      ${grandTotal},
+      ${cleanNote},
+      CURRENT_TIMESTAMP
+    )
+    ON CONFLICT (snapshot_ym)
+    DO UPDATE SET
+      nps_principal_krw = EXCLUDED.nps_principal_krw,
+      dc_eval_krw = EXCLUDED.dc_eval_krw,
+      personal_eval_krw = EXCLUDED.personal_eval_krw,
+      emergency_eval_krw = EXCLUDED.emergency_eval_krw,
+      invest_principal_krw = EXCLUDED.invest_principal_krw,
+      invest_eval_krw = EXCLUDED.invest_eval_krw,
+      grand_total_krw = EXCLUDED.grand_total_krw,
+      note = EXCLUDED.note,
+      updated_at = CURRENT_TIMESTAMP
+  `;
+  return {
+    snapshotYm,
+    npsPrincipal,
+    dcEval,
+    personalEval,
+    emergencyEval,
+    investPrincipal,
+    investEval,
+    grandTotal,
+  };
+}
+</file>
+
+<file path="src/lib/spousePensionUtils.ts">
+import { SpouseUnitChangeRow } from '@/types/pension';
+export type SpouseScenarioKey = 'early2029' | 'mid2033' | 'max2036';
+export type ReinvestMode = 'modeA' | 'modeB1' | 'modeB2';
+export type PrivatePensionTaxMode = 'progressive' | 'flat524';
+export const KTC_UNIT_PRICE_KRW = 600;
+export const KTC_BASE_UNITS = 2100;
+export const KTC_MAX_UNITS = 2500;
+export const KTC_BASE_PRINCIPAL_OCT2026 = 112200000;
+export const KTC_BASE_BALANCE_OCT2026 = 153522680;
+const KTC_ANNUAL_RATE = 0.05;
+const KTC_INSTALLMENT_MONTHS = 360;
+export interface SpouseScenarioMeta {
+  key: SpouseScenarioKey;
+  badge: string;
+  label: string;
+  retireDate: string;
+  retireYm: string;
+  retireAgeLabel: string;
+  extraMonthsFromDec2026: number;
+  tpsTotalMonths: number;
+  ktcTotalMonths: number;
+  installmentStartYm: string;
+  installmentEndYm: string;
+  installmentEndAgeLabel: string;
+  gapMonths: number;
+  phase2Months: number;
+  tpsRetireAllowanceKrw: number;
+  tpsTaxSavedVsLumpSumKrw: number;
+  tpsGrossMonthlyKrw: number;
+  tpsProgressiveNetMonthlyKrw: number;
+  tpsFlatNetMonthlyKrw: number;
+  tpsProgressiveTaxRatePct: number;
+}
+export const SPOUSE_SCENARIOS: readonly SpouseScenarioMeta[] = [
+  {
+    key: 'early2029',
+    badge: '시나리오 ①',
+    label: '조기 은퇴형 (2029.08 퇴직)',
+    retireDate: '2029-08-31',
+    retireYm: '2029-08',
+    retireAgeLabel: '만 50세 0개월',
+    extraMonthsFromDec2026: 33,
+    tpsTotalMonths: 331,
+    ktcTotalMonths: 306,
+    installmentStartYm: '2029-10',
+    installmentEndYm: '2059-09',
+    installmentEndAgeLabel: '만 80세 1개월',
+    gapMonths: 142,
+    phase2Months: 218,
+    tpsRetireAllowanceKrw: 73034600,
+    tpsTaxSavedVsLumpSumKrw: 10210000,
+    tpsGrossMonthlyKrw: 2442930,
+    tpsProgressiveNetMonthlyKrw: 2290800,
+    tpsFlatNetMonthlyKrw: 2310000,
+    tpsProgressiveTaxRatePct: 6.23,
+  },
+  {
+    key: 'mid2033',
+    badge: '시나리오 ②',
+    label: '중기 균형형 (2033.04 퇴직)',
+    retireDate: '2033-04-30',
+    retireYm: '2033-04',
+    retireAgeLabel: '만 53세 8개월',
+    extraMonthsFromDec2026: 77,
+    tpsTotalMonths: 375,
+    ktcTotalMonths: 350,
+    installmentStartYm: '2033-06',
+    installmentEndYm: '2063-05',
+    installmentEndAgeLabel: '만 83세 9개월',
+    gapMonths: 98,
+    phase2Months: 262,
+    tpsRetireAllowanceKrw: 82742100,
+    tpsTaxSavedVsLumpSumKrw: 11250000,
+    tpsGrossMonthlyKrw: 2767670,
+    tpsProgressiveNetMonthlyKrw: 2568200,
+    tpsFlatNetMonthlyKrw: 2605000,
+    tpsProgressiveTaxRatePct: 7.21,
+  },
+  {
+    key: 'max2036',
+    badge: '시나리오 ③',
+    label: '복리 극대화형 (2036.10 퇴직)',
+    retireDate: '2036-10-31',
+    retireYm: '2036-10',
+    retireAgeLabel: '만 57세 2개월',
+    extraMonthsFromDec2026: 119,
+    tpsTotalMonths: 417,
+    ktcTotalMonths: 392,
+    installmentStartYm: '2036-12',
+    installmentEndYm: '2066-11',
+    installmentEndAgeLabel: '만 87세 3개월',
+    gapMonths: 56,
+    phase2Months: 304,
+    tpsRetireAllowanceKrw: 92008200,
+    tpsTaxSavedVsLumpSumKrw: 12590000,
+    tpsGrossMonthlyKrw: 3077640,
+    tpsProgressiveNetMonthlyKrw: 2832000,
+    tpsFlatNetMonthlyKrw: 2885000,
+    tpsProgressiveTaxRatePct: 7.98,
+  },
+] as const;
+export interface KtcProjectionResult {
+  totalPrincipalKrw: number;
+  grossInterestKrw: number;
+  grossTotalKrw: number;
+  taxKrw: number;
+  effectiveTaxRatePct: number;
+  netLumpSumKrw: number;
+  convertedPrincipalKrw: number;
+  leftoverCashKrw: number;
+  installmentMonthlyGrossKrw: number;
+  installmentMonthlyTaxKrw: number;
+  installmentMonthlyNetKrw: number;
+  installment30yrTotalNetKrw: number;
+  installment30yrExtraNetInterestKrw: number;
+  multipleOnPrincipal: number;
+  finalUnitsAtRetire: number;
+}
+export interface SpouseScenarioSimulation {
+  meta: SpouseScenarioMeta;
+  ktcKeep2100: KtcProjectionResult;
+  ktcActualSchedule: KtcProjectionResult;
+  ktcFull2500: KtcProjectionResult;
+  deltaNetLumpSumFrom2100: number;
+  deltaMonthlyNetFrom2100: number;
+  delta30yrTotalFrom2100: number;
+  extraMonthlyPotentialTo2500: number;
+  tpsMonthlyNetKrw: number;
+  retireDayLumpSumKrw: number;
+  reinvestPrincipalB1Krw: number;
+  reinvestCorpusB1Krw: number;
+  reinvestMonthlyDrawB1Krw: number;
+  reinvestPrincipalB2Krw: number;
+  reinvestCorpusB2Krw: number;
+  reinvestMonthlyDrawB2Krw: number;
+  phase1MonthlyNetKrw: number;
+  phase2MonthlyNetKrw: number;
+  phase3MonthlyNetKrw: number;
+  lifetime100BasicKrw: number;
+  lifetime100SelectedModeKrw: number;
+  lifetime100NominalKrw: number;
+  lifetime110BasicKrw: number;
+  lifetime110SelectedModeKrw: number;
+  lifetime110NominalKrw: number;
+}
+function addMonthsToYm(ym: string, add: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1 + add, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+export function formatYmDot(ym: string): string {
+  return ym.replace('-', '.');
+}
+function calculateKtcExcessReturnTax(
+  grossInterestKrw: number,
+  totalMonths: number
+): { taxKrw: number; effectiveTaxRatePct: number } {
+  if (grossInterestKrw <= 0) {
+    return { taxKrw: 0, effectiveTaxRatePct: 0 };
+  }
+  const years = Math.max(1, Math.ceil(totalMonths / 12));
+  const rateDeduction = Math.round(grossInterestKrw * 0.423);
+  let serviceDeduction = 0;
+  if (years <= 5) {
+    serviceDeduction = 300000 * years;
+  } else if (years <= 10) {
+    serviceDeduction = 1500000 + 500000 * (years - 5);
+  } else if (years <= 20) {
+    serviceDeduction = 4000000 + 800000 * (years - 10);
+  } else {
+    serviceDeduction = 12000000 + 1200000 * (years - 20);
+  }
+  const taxBase = Math.max(
+    0,
+    grossInterestKrw - rateDeduction - serviceDeduction
+  );
+  const annualBase = taxBase / years;
+  let annualIncomeTax = 0;
+  if (annualBase <= 14000000) {
+    annualIncomeTax = annualBase * 0.06;
+  } else if (annualBase <= 50000000) {
+    annualIncomeTax = annualBase * 0.15 - 1260000;
+  } else if (annualBase <= 88000000) {
+    annualIncomeTax = annualBase * 0.24 - 5760000;
+  } else {
+    annualIncomeTax = annualBase * 0.35 - 15440000;
+  }
+  const totalTax = Math.max(
+    0,
+    Math.round((annualIncomeTax * years * 1.1) / 100) * 100
+  );
+  const effectiveTaxRatePct = (totalTax / grossInterestKrw) * 100;
+  return { taxKrw: totalTax, effectiveTaxRatePct };
+}
+export function projectKtcBySchedule(params: {
+  retireYm: string;
+  ktcTotalMonths: number;
+  unitChanges: readonly SpouseUnitChangeRow[];
+  overrideFixedUnitsFromDec2026?: number;
+}): KtcProjectionResult {
+  const { retireYm, ktcTotalMonths, unitChanges, overrideFixedUnitsFromDec2026 } =
+    params;
+  const sortedChanges = [...unitChanges].sort((a, b) =>
+    a.effective_ym.localeCompare(b.effective_ym)
+  );
+  const monthlyRate = Math.pow(1 + KTC_ANNUAL_RATE, 1 / 12) - 1;
+  let principal = KTC_BASE_PRINCIPAL_OCT2026;
+  let balance = KTC_BASE_BALANCE_OCT2026;
+  let activeUnits = KTC_BASE_UNITS;
+  let cursorYm = '2026-11';
+  let safetyGuard = 0;
+  while (cursorYm <= retireYm && safetyGuard < 300) {
+    if (overrideFixedUnitsFromDec2026 !== undefined) {
+      activeUnits =
+        cursorYm >= '2026-12' ? overrideFixedUnitsFromDec2026 : KTC_BASE_UNITS;
+    } else {
+      let resolved = KTC_BASE_UNITS;
+      for (const ch of sortedChanges) {
+        if (ch.effective_ym <= cursorYm) {
+          resolved = ch.total_units;
+        }
+      }
+      activeUnits = resolved;
+    }
+    const monthlyDeposit = activeUnits * KTC_UNIT_PRICE_KRW;
+    principal += monthlyDeposit;
+    balance = balance * (1 + monthlyRate) + monthlyDeposit;
+    cursorYm = addMonthsToYm(cursorYm, 1);
+    safetyGuard += 1;
+  }
+  const grossTotalKrw = Math.round(balance / 100) * 100;
+  const grossInterestKrw = Math.max(0, grossTotalKrw - principal);
+  const { taxKrw, effectiveTaxRatePct } = calculateKtcExcessReturnTax(
+    grossInterestKrw,
+    ktcTotalMonths
+  );
+  const netLumpSumKrw = Math.max(0, grossTotalKrw - taxKrw);
+  const convertedPrincipalKrw = Math.floor(netLumpSumKrw / 1000000) * 1000000;
+  const leftoverCashKrw = netLumpSumKrw - convertedPrincipalKrw;
+  const pow360 = Math.pow(1 + monthlyRate, KTC_INSTALLMENT_MONTHS);
+  const annuityFactor = (monthlyRate * pow360) / (pow360 - 1);
+  const installmentMonthlyGrossKrw =
+    Math.round((convertedPrincipalKrw * annuityFactor) / 10) * 10;
+  const monthlyPrincipalPart = convertedPrincipalKrw / KTC_INSTALLMENT_MONTHS;
+  const monthlyInterestPart = Math.max(
+    0,
+    installmentMonthlyGrossKrw - monthlyPrincipalPart
+  );
+  const installmentMonthlyTaxKrw =
+    Math.round((monthlyInterestPart * (effectiveTaxRatePct / 100)) / 10) * 10;
+  const installmentMonthlyNetKrw = Math.max(
+    0,
+    installmentMonthlyGrossKrw - installmentMonthlyTaxKrw
+  );
+  const installment30yrTotalNetKrw =
+    installmentMonthlyNetKrw * KTC_INSTALLMENT_MONTHS;
+  const installment30yrExtraNetInterestKrw = Math.max(
+    0,
+    installment30yrTotalNetKrw - convertedPrincipalKrw
+  );
+  const multipleOnPrincipal =
+    principal > 0 ? installment30yrTotalNetKrw / principal : 0;
+  return {
+    totalPrincipalKrw: principal,
+    grossInterestKrw,
+    grossTotalKrw,
+    taxKrw,
+    effectiveTaxRatePct,
+    netLumpSumKrw,
+    convertedPrincipalKrw,
+    leftoverCashKrw,
+    installmentMonthlyGrossKrw,
+    installmentMonthlyTaxKrw,
+    installmentMonthlyNetKrw,
+    installment30yrTotalNetKrw,
+    installment30yrExtraNetInterestKrw,
+    multipleOnPrincipal,
+    finalUnitsAtRetire: activeUnits,
+  };
+}
+function calcInflationIndexedTpsCumulative(
+  baseMonthly2026RealKrw: number,
+  payoutYears: number,
+  inflationRate = 0.02
+): number {
+  const startFactor2041 = Math.pow(1 + inflationRate, 2041 - 2026);
+  let total = 0;
+  for (let yr = 0; yr < payoutYears; yr += 1) {
+    const annualAmt =
+      baseMonthly2026RealKrw *
+      12 *
+      startFactor2041 *
+      Math.pow(1 + inflationRate, yr);
+    total += annualAmt;
+  }
+  return Math.round(total);
+}
+export function simulateSpouseScenario(params: {
+  meta: SpouseScenarioMeta;
+  unitChanges: readonly SpouseUnitChangeRow[];
+  reinvestMode: ReinvestMode;
+  reinvestReturnPct: number;
+  drawRatePct?: number;
+  tpsTaxMode: PrivatePensionTaxMode;
+}): SpouseScenarioSimulation {
+  const {
+    meta,
+    unitChanges,
+    reinvestMode,
+    reinvestReturnPct,
+    drawRatePct = 5.0,
+    tpsTaxMode,
+  } = params;
+  const ktcKeep2100 = projectKtcBySchedule({
+    retireYm: meta.retireYm,
+    ktcTotalMonths: meta.ktcTotalMonths,
+    unitChanges: [],
+    overrideFixedUnitsFromDec2026: KTC_BASE_UNITS,
+  });
+  const ktcActualSchedule = projectKtcBySchedule({
+    retireYm: meta.retireYm,
+    ktcTotalMonths: meta.ktcTotalMonths,
+    unitChanges,
+  });
+  const ktcFull2500 = projectKtcBySchedule({
+    retireYm: meta.retireYm,
+    ktcTotalMonths: meta.ktcTotalMonths,
+    unitChanges: [],
+    overrideFixedUnitsFromDec2026: KTC_MAX_UNITS,
+  });
+  const tpsMonthlyNetKrw =
+    tpsTaxMode === 'flat524'
+      ? meta.tpsFlatNetMonthlyKrw
+      : meta.tpsProgressiveNetMonthlyKrw;
+  const retireDayLumpSumKrw =
+    meta.tpsRetireAllowanceKrw + ktcActualSchedule.leftoverCashKrw;
+  const monthlyReinvestRate = Math.pow(1 + reinvestReturnPct / 100, 1 / 12) - 1;
+  const gapMonths = meta.gapMonths;
+  const ktcMonthlyNet = ktcActualSchedule.installmentMonthlyNetKrw;
+  const reinvestPrincipalB1Krw = ktcMonthlyNet * gapMonths;
+  const fvB1Gross =
+    monthlyReinvestRate > 0
+      ? ktcMonthlyNet *
+        ((Math.pow(1 + monthlyReinvestRate, gapMonths) - 1) /
+          monthlyReinvestRate)
+      : reinvestPrincipalB1Krw;
+  const isaCyclesInGap = Math.max(1, Math.round(gapMonths / 36));
+  const taxFreeAllowanceB1 = isaCyclesInGap * 4000000;
+  const gainB1 = Math.max(0, fvB1Gross - reinvestPrincipalB1Krw);
+  const taxB1 = Math.round(Math.max(0, gainB1 - taxFreeAllowanceB1) * 0.099);
+  const reinvestCorpusB1Krw = Math.round(fvB1Gross - taxB1);
+  const reinvestMonthlyDrawB1Krw = Math.round(
+    (reinvestCorpusB1Krw * (drawRatePct / 100)) / 12
+  );
+  const reinvestPrincipalB2Krw = reinvestPrincipalB1Krw + retireDayLumpSumKrw;
+  const fvLumpSum =
+    retireDayLumpSumKrw * Math.pow(1 + monthlyReinvestRate, gapMonths);
+  const fvB2Gross = fvB1Gross + fvLumpSum;
+  const taxFreeAllowanceB2 = isaCyclesInGap * 6000000;
+  const gainB2 = Math.max(0, fvB2Gross - reinvestPrincipalB2Krw);
+  const taxB2 = Math.round(Math.max(0, gainB2 - taxFreeAllowanceB2) * 0.099);
+  const reinvestCorpusB2Krw = Math.round(fvB2Gross - taxB2);
+  const reinvestMonthlyDrawB2Krw = Math.round(
+    (reinvestCorpusB2Krw * (drawRatePct / 100)) / 12
+  );
+  const selectedReinvestCorpus =
+    reinvestMode === 'modeB2'
+      ? reinvestCorpusB2Krw
+      : reinvestMode === 'modeB1'
+      ? reinvestCorpusB1Krw
+      : 0;
+  const selectedReinvestMonthlyDraw =
+    reinvestMode === 'modeB2'
+      ? reinvestMonthlyDrawB2Krw
+      : reinvestMode === 'modeB1'
+      ? reinvestMonthlyDrawB1Krw
+      : 0;
+  const phase1MonthlyNetKrw = reinvestMode === 'modeA' ? ktcMonthlyNet : 0;
+  const phase2MonthlyNetKrw =
+    tpsMonthlyNetKrw + ktcMonthlyNet + selectedReinvestMonthlyDraw;
+  const phase3MonthlyNetKrw = tpsMonthlyNetKrw + selectedReinvestMonthlyDraw;
+  const tps100Real = tpsMonthlyNetKrw * 456;
+  const tps110Real = tpsMonthlyNetKrw * 576;
+  const tps100Nominal = calcInflationIndexedTpsCumulative(tpsMonthlyNetKrw, 38);
+  const tps110Nominal = calcInflationIndexedTpsCumulative(tpsMonthlyNetKrw, 48);
+  const lifetime100BasicKrw =
+    retireDayLumpSumKrw +
+    ktcActualSchedule.installment30yrTotalNetKrw +
+    tps100Real;
+  const lifetime110BasicKrw =
+    retireDayLumpSumKrw +
+    ktcActualSchedule.installment30yrTotalNetKrw +
+    tps110Real;
+  const remainingKtcAfterGap = ktcMonthlyNet * meta.phase2Months;
+  const lumpSumKeptOutside =
+    reinvestMode === 'modeB1' ? retireDayLumpSumKrw : 0;
+  const lifetime100SelectedModeKrw =
+    reinvestMode === 'modeA'
+      ? lifetime100BasicKrw
+      : lumpSumKeptOutside +
+        remainingKtcAfterGap +
+        tps100Real +
+        selectedReinvestMonthlyDraw * 456 +
+        selectedReinvestCorpus;
+  const lifetime110SelectedModeKrw =
+    reinvestMode === 'modeA'
+      ? lifetime110BasicKrw
+      : lumpSumKeptOutside +
+        remainingKtcAfterGap +
+        tps110Real +
+        selectedReinvestMonthlyDraw * 576 +
+        selectedReinvestCorpus;
+  const lifetime100NominalKrw =
+    retireDayLumpSumKrw +
+    ktcActualSchedule.installment30yrTotalNetKrw +
+    tps100Nominal;
+  const lifetime110NominalKrw =
+    retireDayLumpSumKrw +
+    ktcActualSchedule.installment30yrTotalNetKrw +
+    tps110Nominal;
+  return {
+    meta,
+    ktcKeep2100,
+    ktcActualSchedule,
+    ktcFull2500,
+    deltaNetLumpSumFrom2100:
+      ktcActualSchedule.netLumpSumKrw - ktcKeep2100.netLumpSumKrw,
+    deltaMonthlyNetFrom2100:
+      ktcActualSchedule.installmentMonthlyNetKrw -
+      ktcKeep2100.installmentMonthlyNetKrw,
+    delta30yrTotalFrom2100:
+      ktcActualSchedule.installment30yrTotalNetKrw -
+      ktcKeep2100.installment30yrTotalNetKrw,
+    extraMonthlyPotentialTo2500: Math.max(
+      0,
+      ktcFull2500.installmentMonthlyNetKrw -
+        ktcActualSchedule.installmentMonthlyNetKrw
+    ),
+    tpsMonthlyNetKrw,
+    retireDayLumpSumKrw,
+    reinvestPrincipalB1Krw,
+    reinvestCorpusB1Krw,
+    reinvestMonthlyDrawB1Krw,
+    reinvestPrincipalB2Krw,
+    reinvestCorpusB2Krw,
+    reinvestMonthlyDrawB2Krw,
+    phase1MonthlyNetKrw,
+    phase2MonthlyNetKrw,
+    phase3MonthlyNetKrw,
+    lifetime100BasicKrw,
+    lifetime100SelectedModeKrw,
+    lifetime100NominalKrw,
+    lifetime110BasicKrw,
+    lifetime110SelectedModeKrw,
+    lifetime110NominalKrw,
+  };
+}
+</file>
+
+<file path="src/lib/txUtils.ts">
+import { PortfolioHoldingRow } from '@/types/pension';
+export function isWithdrawalTx(txType?: string | null): boolean {
+  return Boolean(txType && txType.startsWith('출금'));
+}
+export function isDividendTx(txType?: string | null): boolean {
+  return Boolean(txType && txType.startsWith('배당'));
+}
+export function isInterestTx(txType?: string | null): boolean {
+  return Boolean(txType && txType.startsWith('이자'));
+}
+export function parseNumericInput(val: string | number): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  return Number(val.replace(/,/g, '')) || 0;
+}
+export function sumHoldingsEval(
+  holdings: PortfolioHoldingRow[],
+  accountCode?: string
+): number {
+  return holdings
+    .filter((h) => !accountCode || h.account_code === accountCode)
+    .reduce((sum, h) => {
+      if (h.is_cash) {
+        return sum + Math.max(0, Math.round(Number(h.cash_amount_krw || 0)));
+      }
+      return (
+        sum +
+        Math.round((Number(h.current_price) || 0) * (Number(h.quantity) || 0))
+      );
+    }, 0);
+}
+// 숫자 금액을 한글 단위로 변환 (예: 30000000 -> "3,000만 원", 258780 -> "25만 8,780원")
+export function formatKoreanWon(val: string | number): string {
+  const num = parseNumericInput(val);
+  const abs = Math.round(Math.abs(num));
+  if (abs === 0) return '';
+  const sign = num < 0 ? '-' : '';
+  const eok = Math.floor(abs / 100000000);
+  const man = Math.floor((abs % 100000000) / 10000);
+  const rest = abs % 10000;
+  if (eok === 0 && man === 0) {
+    return `${sign}${rest.toLocaleString()}원`;
+  }
+  const parts: string[] = [];
+  if (eok > 0) parts.push(`${eok.toLocaleString()}억`);
+  if (man > 0) parts.push(`${man.toLocaleString()}만`);
+  if (rest > 0) {
+    parts.push(rest.toLocaleString());
+    return `${sign}${parts.join(' ')}원`;
+  }
+  return `${sign}${parts.join(' ')} 원`;
+}
+// 억/만 원 요약 표기 (예: 385440000 -> "3억 8,544만 원")
+export function formatEokMan(krw: number): string {
+  const abs = Math.round(Math.abs(krw));
+  const sign = krw < 0 ? '-' : '';
+  const eok = Math.floor(abs / 100000000);
+  const man = Math.round((abs % 100000000) / 10000);
+  if (eok > 0 && man > 0) return `${sign}${eok}억 ${man.toLocaleString()}만 원`;
+  if (eok > 0) return `${sign}${eok}억 원`;
+  return `${sign}${man.toLocaleString()}만 원`;
+}
+</file>
+
+<file path="src/lib/useLedgerFilter.ts">
+'use client';
+import { useState, useMemo, useCallback } from 'react';
+export function useLedgerFilter<T>(
+  items: readonly T[],
+  getYear: (item: T) => string,
+  recentLimit = 12
+) {
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
+  const [showRecentOnly, setShowRecentOnly] = useState<boolean>(true);
+  const availableYears = useMemo(() => {
+    const yearSet = new Set<string>();
+    for (const item of items) {
+      const yr = getYear(item);
+      if (yr) yearSet.add(yr);
+    }
+    return Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+  }, [items, getYear]);
+  const effectiveYear =
+    yearFilter !== 'ALL' && availableYears.includes(yearFilter)
+      ? yearFilter
+      : 'ALL';
+  const yearFilteredItems = useMemo(() => {
+    if (effectiveYear === 'ALL') return items;
+    return items.filter((item) => getYear(item) === effectiveYear);
+  }, [items, effectiveYear, getYear]);
+  const displayedItems = useMemo(() => {
+    if (!showRecentOnly) return yearFilteredItems;
+    return yearFilteredItems.slice(0, recentLimit);
+  }, [yearFilteredItems, showRecentOnly, recentLimit]);
+  const handleYearChange = useCallback((nextYear: string) => {
+    setYearFilter(nextYear);
+    if (nextYear !== 'ALL') {
+      setShowRecentOnly(false);
+    }
+  }, []);
+  return {
+    availableYears,
+    effectiveYear,
+    yearFilteredItems,
+    displayedItems,
+    showRecentOnly,
+    setShowRecentOnly,
+    handleYearChange,
+  };
+}
+</file>
+
+<file path="src/lib/usePersistentState.ts">
+'use client';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+type Listener = () => void;
+const listenersByKey: Record<string, Listener[]> = {};
+function subscribeKey(key: string, listener: Listener) {
+  if (!listenersByKey[key]) {
+    listenersByKey[key] = [];
+  }
+  listenersByKey[key].push(listener);
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === key) listener();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorage);
+  }
+  return () => {
+    const list = listenersByKey[key];
+    if (list) {
+      listenersByKey[key] = list.filter((fn) => fn !== listener);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorage);
+    }
+  };
+}
+function notifyKey(key: string) {
+  const list = listenersByKey[key];
+  if (!list) return;
+  for (const fn of list) {
+    fn();
+  }
+}
+export function usePersistentState<T>(
+  storageKey: string,
+  defaultValue: T
+): [T, (next: T | ((prev: T) => T)) => void] {
+  const subscribe = useCallback(
+    (listener: Listener) => subscribeKey(storageKey, listener),
+    [storageKey]
+  );
+  const getSnapshot = useCallback(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  }, [storageKey]);
+  const getServerSnapshot = useCallback(() => null, []);
+  const rawValue = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerSnapshot
+  );
+  const value = useMemo<T>(() => {
+    if (rawValue === null) return defaultValue;
+    try {
+      return JSON.parse(rawValue) as T;
+    } catch {
+      return defaultValue;
+    }
+  }, [rawValue, defaultValue]);
+  const setValue = useCallback(
+    (next: T | ((prev: T) => T)) => {
+      if (typeof window === 'undefined') return;
+      try {
+        const currentRaw = window.localStorage.getItem(storageKey);
+        let currentVal = defaultValue;
+        if (currentRaw !== null) {
+          try {
+            currentVal = JSON.parse(currentRaw) as T;
+          } catch {
+            currentVal = defaultValue;
+          }
+        }
+        const resolved =
+          typeof next === 'function'
+            ? (next as (prev: T) => T)(currentVal)
+            : next;
+        window.localStorage.setItem(storageKey, JSON.stringify(resolved));
+        notifyKey(storageKey);
+      } catch {
+      }
+    },
+    [storageKey, defaultValue]
+  );
+  return [value, setValue];
+}
+</file>
+
+<file path="src/types/pension.ts">
+export interface AccountRow {
+  id: number;
+  account_code: string;
+  account_name: string;
+  institution: string;
+  layer_type: string;
+  tax_rule: string;
+  principal_krw: number | string;
+  current_balance_krw: number | string;
+  annual_limit_krw: number | string;
+}
+export interface TransactionRow {
+  id: number;
+  account_code: string;
+  tx_date: string | Date;
+  tx_type: string;
+  tax_tag: string;
+  amount_krw: number | string;
+  memo: string;
+}
+export interface MilestoneRow {
+  id: number;
+  step_no: number;
+  target_period: string;
+  title: string;
+  detail: string;
+  target_amount_krw: number | string;
+  is_completed: boolean;
+  completed_at?: string | null;
+  actual_amount_krw?: number | string | null;
+  actual_note?: string | null;
+}
+export interface PolicyRuleRow {
+  id: number;
+  rule_key: string;
+  effective_year: number;
+  category: string;
+  label: string;
+  value_num: number;
+  unit: string;
+  law_basis: string | null;
+  updated_at: string | Date;
+}
+export interface PolicyProposalRow {
+  id: number;
+  rule_key: string;
+  effective_year: number;
+  category: string;
+  label: string;
+  change_type: 'PARAM_AUTO' | 'LOGIC_NOTICE';
+  current_value_num: number | null;
+  proposed_value_num: number;
+  unit: string;
+  summary: string;
+  law_basis: string | null;
+  source_url: string | null;
+  confidence_status: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  existed_before?: boolean;
+  detected_at: string | Date;
+  resolved_at: string | Date | null;
+}
+export type TabKey =
+  | 'total'
+  | 'national'
+  | 'retirement'
+  | 'personal'
+  | 'emergency'
+  | 'roadmap'
+  | 'spouse';
+export interface PortfolioHoldingRow {
+  id: number;
+  account_code: string;
+  asset_type: '위험자산' | '안전자산';
+  product_name: string;
+  ticker: string;
+  current_price: number | string;
+  avg_buy_price?: number | string | null;
+  quantity: number | string;
+  is_cash: boolean;
+  cash_amount_krw: number | string;
+  price_updated_at: string | Date | null;
+}
+export interface IsaCycleRow {
+  id: number;
+  cycle_no: number;
+  account_name: string;
+  isa_type: '일반형' | '서민형';
+  open_date: string;
+  maturity_date: string;
+  status: 'ACTIVE' | 'MATURED_CLOSED';
+  extended_count: number;
+  closed_date: string | null;
+  transfer_to_pension_krw: number | string;
+  memo: string;
+}
+export interface SpouseUnitChangeRow {
+  id: number;
+  effective_ym: string;
+  total_units: number;
+  added_units: number;
+  monthly_amount_krw: number;
+  memo: string;
+}
+export interface AssetSnapshotRow {
+  id: number;
+  snapshot_ym: string;
+  nps_principal_krw: number | string;
+  dc_eval_krw: number | string;
+  personal_eval_krw: number | string;
+  emergency_eval_krw: number | string;
+  invest_principal_krw: number | string;
+  invest_eval_krw: number | string;
+  grand_total_krw: number | string;
+  note: string;
+  created_at?: string | Date;
+}
+</file>
+
+<file path="vercel.json">
+{
+  "crons": [
+    {
+      "path": "/api/cron/check-policy",
+      "schedule": "0 0 1 * *"
+    }
+  ]
+}
+</file>
+
+<file path="tsconfig.json">
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    "**/*.mts"
+  ],
+  "exclude": ["node_modules"]
+}
+</file>
+
+</files>

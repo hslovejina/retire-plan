@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/check-policy",
+      "schedule": "0 0 1 * *"
+    }
+  ]
+}

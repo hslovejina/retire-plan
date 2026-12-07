@@ -1,69 +1,171 @@
-import Image from "next/image";
+import { connection } from 'next/server';
+import { sql } from '@/lib/db';
+import { isAuthenticated } from '@/app/actions/auth';
+import PinGate from '@/components/PinGate';
+import DashboardShell from '@/components/DashboardShell';
+import {
+  AccountRow,
+  TransactionRow,
+  MilestoneRow,
+  PolicyRuleRow,
+  PolicyProposalRow,
+  PortfolioHoldingRow,
+  IsaCycleRow,
+  SpouseUnitChangeRow,
+  AssetSnapshotRow,
+} from '@/types/pension';
 
-export default function Home() {
+export const instant = false;
+
+export default async function HomePage() {
+  await connection();
+
+  const isCookieAuthenticated = await isAuthenticated();
+
+  if (!isCookieAuthenticated) {
+    return <PinGate initialUnlocked={false}>{null}</PinGate>;
+  }
+
+  const [
+    accounts,
+    allTransactionsRaw,
+    allHoldingsRaw,
+    isaCycles,
+    milestones,
+    policyRules,
+    policyProposals,
+    spouseUnitChanges,
+    assetSnapshots,
+  ] = await Promise.all([
+    sql`SELECT * FROM accounts ORDER BY id ASC`,
+    sql`
+      SELECT id, account_code, to_char(tx_date, 'YYYY-MM-DD') AS tx_date, tx_type, tax_tag, amount_krw, memo
+      FROM transactions
+      ORDER BY tx_date DESC, id DESC
+    `,
+    sql`
+      SELECT * FROM portfolio_holdings
+      ORDER BY is_cash ASC, account_code ASC, id ASC
+    `,
+    sql`
+      SELECT
+        id,
+        cycle_no,
+        account_name,
+        isa_type,
+        to_char(open_date, 'YYYY-MM-DD') AS open_date,
+        to_char(maturity_date, 'YYYY-MM-DD') AS maturity_date,
+        status,
+        extended_count,
+        CASE WHEN closed_date IS NOT NULL THEN to_char(closed_date, 'YYYY-MM-DD') ELSE NULL END AS closed_date,
+        transfer_to_pension_krw,
+        memo
+      FROM isa_cycles
+      ORDER BY cycle_no DESC, id DESC
+    `,
+    sql`
+      SELECT
+        id,
+        step_no,
+        target_period,
+        title,
+        detail,
+        target_amount_krw,
+        is_completed,
+        CASE WHEN completed_at IS NOT NULL THEN to_char(completed_at, 'YYYY-MM-DD') ELSE NULL END AS completed_at,
+        actual_amount_krw,
+        actual_note
+      FROM milestones
+      ORDER BY step_no ASC
+    `,
+    sql`SELECT * FROM policy_rules ORDER BY category ASC, rule_key ASC, effective_year DESC`,
+    sql`SELECT * FROM policy_proposals ORDER BY detected_at DESC`,
+    sql`
+      SELECT id, effective_ym, total_units, added_units, monthly_amount_krw, memo
+      FROM spouse_unit_changes
+      ORDER BY effective_ym DESC, id DESC
+    `,
+    sql`
+      SELECT
+        id,
+        snapshot_ym,
+        nps_principal_krw,
+        dc_eval_krw,
+        personal_eval_krw,
+        emergency_eval_krw,
+        invest_principal_krw,
+        invest_eval_krw,
+        grand_total_krw,
+        note
+      FROM asset_snapshots
+      ORDER BY snapshot_ym DESC, id DESC
+    `,
+  ]);
+
+  const allTransactions = allTransactionsRaw as unknown as TransactionRow[];
+  const allHoldings = allHoldingsRaw as unknown as PortfolioHoldingRow[];
+
+  const npsTransactions: TransactionRow[] = [];
+  const dcTransactions: TransactionRow[] = [];
+  const personalTransactions: TransactionRow[] = [];
+  const emergencyTransactions: TransactionRow[] = [];
+
+  for (const tx of allTransactions) {
+    if (tx.account_code === 'NPS_MAIN') {
+      npsTransactions.push(tx);
+    } else if (tx.account_code === 'DC_SHINHAN') {
+      dcTransactions.push(tx);
+    } else if (
+      tx.account_code === 'PENSION_SAVINGS_1' ||
+      tx.account_code === 'IRP_PERSONAL'
+    ) {
+      personalTransactions.push(tx);
+    } else if (
+      tx.account_code === 'ISA_MIRAE' ||
+      tx.account_code === 'PENSION_SAVINGS_2'
+    ) {
+      emergencyTransactions.push(tx);
+    }
+  }
+
+  const dcHoldings: PortfolioHoldingRow[] = [];
+  const personalHoldings: PortfolioHoldingRow[] = [];
+  const emergencyHoldings: PortfolioHoldingRow[] = [];
+
+  for (const holding of allHoldings) {
+    if (holding.account_code === 'DC_SHINHAN') {
+      dcHoldings.push(holding);
+    } else if (
+      holding.account_code === 'PENSION_SAVINGS_1' ||
+      holding.account_code === 'IRP_PERSONAL'
+    ) {
+      personalHoldings.push(holding);
+    } else if (
+      holding.account_code === 'ISA_MIRAE' ||
+      holding.account_code === 'PENSION_SAVINGS_2'
+    ) {
+      emergencyHoldings.push(holding);
+    }
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <PinGate initialUnlocked={true}>
+      <DashboardShell
+        accounts={accounts as unknown as AccountRow[]}
+        npsTransactions={npsTransactions}
+        dcTransactions={dcTransactions}
+        dcHoldings={dcHoldings}
+        personalTransactions={personalTransactions}
+        personalHoldings={personalHoldings}
+        emergencyTransactions={emergencyTransactions}
+        emergencyHoldings={emergencyHoldings}
+        isaCycles={isaCycles as unknown as IsaCycleRow[]}
+        milestones={milestones as unknown as MilestoneRow[]}
+        policyRules={policyRules as unknown as PolicyRuleRow[]}
+        policyProposals={policyProposals as unknown as PolicyProposalRow[]}
+        spouseUnitChanges={spouseUnitChanges as unknown as SpouseUnitChangeRow[]}
+        assetSnapshots={assetSnapshots as unknown as AssetSnapshotRow[]}
+      />
+    </PinGate>
   );
 }

@@ -1,0 +1,3023 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+The content has been processed where comments have been removed, empty lines have been removed.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Code comments have been removed from supported file types
+- Empty lines have been removed from all files
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  components/
+    common/
+      LedgerFilterBar.tsx
+      PortfolioSection.tsx
+      RebalanceCalculator.tsx
+      UiFeedbackProvider.tsx
+    DashboardShell.tsx
+    PinGate.tsx
+    PolicyUpdateDrawer.tsx
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/components/common/LedgerFilterBar.tsx">
+'use client';
+import React from 'react';
+import { Calendar, ListFilter } from 'lucide-react';
+interface LedgerFilterBarProps {
+  years: string[];
+  selectedYear: string;
+  onYearChange: (nextYear: string) => void;
+  showRecentOnly: boolean;
+  onToggleRecentOnly: (next: boolean) => void;
+  totalCount: number;
+  visibleCount: number;
+  recentLimit?: number;
+  accent?: 'blue' | 'indigo' | 'amber';
+}
+const ACCENT_CLASSES = {
+  blue: {
+    selectBorder: 'border-blue-200 focus:border-blue-500 text-blue-900',
+    activeBtn: 'bg-blue-600 text-white border-blue-600',
+    badgeText: 'text-blue-700',
+  },
+  indigo: {
+    selectBorder: 'border-indigo-200 focus:border-indigo-500 text-indigo-900',
+    activeBtn: 'bg-indigo-600 text-white border-indigo-600',
+    badgeText: 'text-indigo-700',
+  },
+  amber: {
+    selectBorder: 'border-amber-200 focus:border-amber-500 text-amber-900',
+    activeBtn: 'bg-amber-600 text-white border-amber-600',
+    badgeText: 'text-amber-800',
+  },
+} as const;
+export default function LedgerFilterBar({
+  years,
+  selectedYear,
+  onYearChange,
+  showRecentOnly,
+  onToggleRecentOnly,
+  totalCount,
+  visibleCount,
+  recentLimit = 12,
+  accent = 'blue',
+}: LedgerFilterBarProps) {
+  if (years.length === 0 && totalCount === 0) return null;
+  const styles = ACCENT_CLASSES[accent];
+  const hasMoreThanLimit = totalCount > recentLimit;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 font-bold text-slate-600">
+          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+          <span>연도 필터</span>
+        </div>
+        <select
+          value={selectedYear}
+          onChange={(e) => onYearChange(e.target.value)}
+          className={`h-8 px-2.5 rounded-lg bg-white border font-bold text-xs cursor-pointer focus:outline-none ${styles.selectBorder}`}
+        >
+          <option value="ALL">전체 연도</option>
+          {years.map((yr) => (
+            <option key={yr} value={yr}>
+              {yr}년
+            </option>
+          ))}
+        </select>
+        {hasMoreThanLimit && (
+          <div className="inline-flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200">
+            <button
+              type="button"
+              onClick={() => onToggleRecentOnly(true)}
+              className={`px-2.5 py-1 rounded-md font-bold text-[11px] transition cursor-pointer ${
+                showRecentOnly
+                  ? styles.activeBtn
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              최근 {recentLimit}건
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleRecentOnly(false)}
+              className={`px-2.5 py-1 rounded-md font-bold text-[11px] transition cursor-pointer ${
+                !showRecentOnly
+                  ? styles.activeBtn
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              전체 {totalCount}건
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 tabular-nums">
+        <ListFilter className="w-3.5 h-3.5 text-slate-400" />
+        <span>
+          {selectedYear === 'ALL' ? '전체' : `${selectedYear}년`} 총{' '}
+          <strong className={styles.badgeText}>{totalCount}건</strong>
+          {showRecentOnly && totalCount > visibleCount
+            ? ` (최신 ${visibleCount}건 표시 중)`
+            : ' 표시 중'}
+        </span>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/common/PortfolioSection.tsx">
+'use client';
+import React, { useState, useMemo, useRef } from 'react';
+import {
+  PieChart,
+  RefreshCw,
+  Search,
+  Save,
+  Pencil,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  X,
+} from 'lucide-react';
+import { PortfolioHoldingRow } from '@/types/pension';
+import { InvestAccountCode } from '@/lib/accountSync';
+import { classifyDcAssetType } from '@/lib/naverStock';
+import { parseNumericInput, formatKoreanWon } from '@/lib/txUtils';
+import RebalanceCalculator from '@/components/common/RebalanceCalculator';
+import {
+  lookupTickerAction,
+  saveHoldingAction,
+  updateCashHoldingAction,
+  deleteHoldingAction,
+  refreshHoldingPricesAction,
+} from '@/app/actions/portfolio';
+import { useUiFeedback } from '@/components/common/UiFeedbackProvider';
+export interface PortfolioAccountOption {
+  code: InvestAccountCode;
+  shortLabel: string;
+  filterLabel?: string;
+  badgeClass: string;
+}
+export interface PortfolioSectionProps {
+  title: string;
+  theme: 'blue' | 'indigo' | 'amber';
+  accounts: readonly PortfolioAccountOption[];
+  holdings: PortfolioHoldingRow[];
+  principalByAccount: Record<string, number>;
+  principalLabel?: string;
+  accountFilter?: string;
+  onAccountFilterChange?: (next: string) => void;
+  allFilterLabel?: string;
+  totalRowLabelAll?: string;
+  riskLimitConfig?: {
+    targetAccountCode: InvestAccountCode;
+    limitPct: number;
+    titlePrefix?: string;
+    showFooterLegend?: boolean;
+    hideWhenFilterAccount?: string;
+  };
+  infoPill?: string;
+  infoPillTone?: 'indigo' | 'teal';
+  tickerPlaceholder?: string;
+  productPlaceholder?: string;
+  qtyPlaceholder?: string;
+  saveButtonColorClass?: string;
+}
+const THEME_STYLES = {
+  blue: {
+    cardBorder: 'border-blue-200',
+    headerText: 'text-blue-700',
+    refreshBtn: 'bg-blue-600 hover:bg-blue-700',
+    activeTab: 'text-blue-700',
+    qtyBorder: 'border-blue-400 focus:border-blue-600',
+    previewText: 'text-blue-800',
+    weightText: 'text-indigo-700',
+    totalText: 'text-blue-900',
+    defaultSaveBtn: 'bg-emerald-600 hover:bg-emerald-700',
+  },
+  indigo: {
+    cardBorder: 'border-indigo-200',
+    headerText: 'text-indigo-700',
+    refreshBtn: 'bg-indigo-600 hover:bg-indigo-700',
+    activeTab: 'text-indigo-700',
+    qtyBorder: 'border-indigo-400 focus:border-indigo-600',
+    previewText: 'text-indigo-800',
+    weightText: 'text-indigo-700',
+    totalText: 'text-indigo-900',
+    defaultSaveBtn: 'bg-indigo-600 hover:bg-indigo-700',
+  },
+  amber: {
+    cardBorder: 'border-amber-200',
+    headerText: 'text-amber-700',
+    refreshBtn: 'bg-amber-600 hover:bg-amber-700',
+    activeTab: 'text-amber-800',
+    qtyBorder: 'border-amber-400 focus:border-amber-600',
+    previewText: 'text-amber-800',
+    weightText: 'text-amber-800',
+    totalText: 'text-amber-900',
+    defaultSaveBtn: 'bg-teal-600 hover:bg-teal-700',
+  },
+} as const;
+export default function PortfolioSection({
+  title,
+  theme,
+  accounts,
+  holdings,
+  principalByAccount,
+  principalLabel = '순수원금 대비',
+  accountFilter = 'ALL',
+  onAccountFilterChange,
+  allFilterLabel = '전체 통합',
+  totalRowLabelAll = '실제 투자 자산 총 합계',
+  riskLimitConfig,
+  infoPill,
+  infoPillTone = 'indigo',
+  tickerPlaceholder = '069500',
+  productPlaceholder = '예: ETF 상품명 입력',
+  qtyPlaceholder = '100',
+  saveButtonColorClass,
+}: PortfolioSectionProps) {
+  const { showToast, confirmDelete } = useUiFeedback();
+  const formRef = useRef<HTMLDivElement>(null);
+  const styles = THEME_STYLES[theme];
+  const isMultiAccount = accounts.length > 1;
+  const defaultAccountCode = accounts[0].code;
+  const allowedAccounts = useMemo(
+    () => accounts.map((a) => a.code),
+    [accounts]
+  );
+  const accountMap = useMemo(() => {
+    const map: Record<string, PortfolioAccountOption> = {};
+    for (const acc of accounts) {
+      map[acc.code] = acc;
+    }
+    return map;
+  }, [accounts]);
+  const [editingHoldingId, setEditingHoldingId] = useState<number | null>(null);
+  const [holdingAccountCode, setHoldingAccountCode] =
+    useState<InvestAccountCode>(defaultAccountCode);
+  const [tickerInput, setTickerInput] = useState<string>('');
+  const [productNameInput, setProductNameInput] = useState<string>('');
+  const [priceInput, setPriceInput] = useState<string>('');
+  const [avgBuyPriceInput, setAvgBuyPriceInput] = useState<string>('');
+  const [qtyInput, setQtyInput] = useState<string>('');
+  const [assetTypeOverride, setAssetTypeOverride] = useState<
+    'AUTO' | '위험자산' | '안전자산'
+  >('AUTO');
+  const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
+  const [isSavingHolding, setIsSavingHolding] = useState<boolean>(false);
+  const [isRefreshingAll, setIsRefreshingAll] = useState<boolean>(false);
+  const [editingCashAccount, setEditingCashAccount] =
+    useState<InvestAccountCode | null>(null);
+  const [cashAmountInput, setCashAmountInput] = useState<string>('');
+  const activeFilter = isMultiAccount ? accountFilter : defaultAccountCode;
+  const stats = useMemo(() => {
+    const investmentAll = holdings.filter((h) => !h.is_cash);
+    const cashByAccount: Record<string, number> = {};
+    for (const acc of accounts) {
+      const cashRow = holdings.find(
+        (h) => h.is_cash && h.account_code === acc.code
+      );
+      cashByAccount[acc.code] = Math.max(
+        0,
+        Math.round(Number(cashRow?.cash_amount_krw || 0))
+      );
+    }
+    const mappedAll = investmentAll.map((h) => {
+      const price = Number(h.current_price) || 0;
+      const avgBuy = Math.max(0, Number(h.avg_buy_price) || 0);
+      const qty = Number(h.quantity) || 0;
+      const amount = Math.round(price * qty);
+      const costBasis = avgBuy > 0 ? Math.round(avgBuy * qty) : 0;
+      const itemProfit = costBasis > 0 ? amount - costBasis : 0;
+      const itemReturnPct =
+        costBasis > 0 ? (itemProfit / costBasis) * 100 : 0;
+      const detectedType =
+        h.asset_type === '안전자산' || h.asset_type === '위험자산'
+          ? h.asset_type
+          : classifyDcAssetType(h.product_name, false);
+      return {
+        ...h,
+        priceNum: price,
+        avgBuyNum: avgBuy,
+        qtyNum: qty,
+        amount,
+        costBasis,
+        itemProfit,
+        itemReturnPct,
+        resolvedAssetType: detectedType,
+      };
+    });
+    const evalByAccount: Record<string, number> = {};
+    for (const acc of accounts) {
+      const invSum = mappedAll
+        .filter((i) => i.account_code === acc.code)
+        .reduce((s, i) => s + i.amount, 0);
+      evalByAccount[acc.code] = invSum + (cashByAccount[acc.code] || 0);
+    }
+    const totalEvalAll = Object.values(evalByAccount).reduce((s, v) => s + v, 0);
+    const totalPrincipalAll = accounts.reduce(
+      (s, acc) => s + (principalByAccount[acc.code] || 0),
+      0
+    );
+    const filteredItems =
+      activeFilter === 'ALL'
+        ? mappedAll
+        : mappedAll.filter((i) => i.account_code === activeFilter);
+    const filteredEvalTotal =
+      activeFilter === 'ALL'
+        ? totalEvalAll
+        : evalByAccount[activeFilter] || 0;
+    const filteredPrincipal =
+      activeFilter === 'ALL'
+        ? totalPrincipalAll
+        : principalByAccount[activeFilter] || 0;
+    const filteredProfitKrw = filteredEvalTotal - filteredPrincipal;
+    const filteredReturnPct =
+      filteredPrincipal > 0 ? (filteredProfitKrw / filteredPrincipal) * 100 : 0;
+    const costKnownItems = filteredItems.filter((i) => i.costBasis > 0);
+    const costKnownBasis = costKnownItems.reduce((s, i) => s + i.costBasis, 0);
+    const costKnownEval = costKnownItems.reduce((s, i) => s + i.amount, 0);
+    const costKnownProfit = costKnownEval - costKnownBasis;
+    const costKnownReturnPct =
+      costKnownBasis > 0 ? (costKnownProfit / costKnownBasis) * 100 : 0;
+    let riskAmount = 0;
+    let safeAmount = 0;
+    let riskEvalTotal = 0;
+    if (riskLimitConfig) {
+      const targetCode = riskLimitConfig.targetAccountCode;
+      const targetItems = mappedAll.filter((i) => i.account_code === targetCode);
+      const targetCash = cashByAccount[targetCode] || 0;
+      riskAmount = targetItems
+        .filter((i) => i.resolvedAssetType === '위험자산')
+        .reduce((s, i) => s + i.amount, 0);
+      safeAmount =
+        targetItems
+          .filter((i) => i.resolvedAssetType === '안전자산')
+          .reduce((s, i) => s + i.amount, 0) + targetCash;
+      riskEvalTotal = evalByAccount[targetCode] || 0;
+    }
+    const riskRatioPct =
+      riskEvalTotal > 0 ? (riskAmount / riskEvalTotal) * 100 : 0;
+    const safeRatioPct =
+      riskEvalTotal > 0 ? (safeAmount / riskEvalTotal) * 100 : 0;
+    const latestPriceDate = mappedAll
+      .map((i) =>
+        i.price_updated_at ? new Date(i.price_updated_at).getTime() : 0
+      )
+      .reduce((max, cur) => (cur > max ? cur : max), 0);
+    return {
+      investmentAllCount: mappedAll.length,
+      items: filteredItems.map((i) => ({
+        ...i,
+        weightPct:
+          filteredEvalTotal > 0 ? (i.amount / filteredEvalTotal) * 100 : 0,
+      })),
+      cashByAccount,
+      filteredEvalTotal,
+      filteredPrincipal,
+      filteredProfitKrw,
+      filteredReturnPct,
+      costKnownBasis,
+      costKnownProfit,
+      costKnownReturnPct,
+      riskAmount,
+      safeAmount,
+      riskEvalTotal,
+      riskRatioPct,
+      safeRatioPct,
+      latestPriceStr:
+        latestPriceDate > 0
+          ? new Date(latestPriceDate).toLocaleString('ko-KR', {
+              month: '2-digit',
+              day: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : null,
+    };
+  }, [holdings, accounts, principalByAccount, activeFilter, riskLimitConfig]);
+  const previewAssetType = useMemo(() => {
+    if (assetTypeOverride !== 'AUTO') return assetTypeOverride;
+    return classifyDcAssetType(productNameInput, false);
+  }, [assetTypeOverride, productNameInput]);
+  const previewMetrics = useMemo(() => {
+    const p = parseNumericInput(priceInput);
+    const avg = Math.max(0, parseNumericInput(avgBuyPriceInput));
+    const q = parseNumericInput(qtyInput);
+    const evalAmt = Math.round(p * q);
+    const costAmt = avg > 0 ? Math.round(avg * q) : 0;
+    const profit = costAmt > 0 ? evalAmt - costAmt : 0;
+    const returnPct = costAmt > 0 ? (profit / costAmt) * 100 : 0;
+    return { evalAmt, costAmt, profit, returnPct };
+  }, [priceInput, avgBuyPriceInput, qtyInput]);
+  const previewKoreanWon = formatKoreanWon(previewMetrics.evalAmt);
+  const cashPreviewKoreanWon = formatKoreanWon(cashAmountInput);
+  const visibleCashAccounts: InvestAccountCode[] =
+    activeFilter === 'ALL'
+      ? allowedAccounts
+      : [activeFilter as InvestAccountCode];
+  const totalRowTitle =
+    activeFilter === 'ALL' || !isMultiAccount
+      ? totalRowLabelAll
+      : `${accountMap[activeFilter]?.shortLabel || ''} 투자 자산 총 합계`;
+  const saveButtonLabel = isSavingHolding
+    ? '저장 중...'
+    : editingHoldingId !== null
+    ? '수정 내용 저장'
+    : '종목 DB 저장';
+  const handleFilterClick = (next: string) => {
+    onAccountFilterChange?.(next);
+    if (next !== 'ALL' && editingHoldingId === null) {
+      setHoldingAccountCode(next as InvestAccountCode);
+    }
+  };
+  const resetHoldingForm = () => {
+    setEditingHoldingId(null);
+    setHoldingAccountCode(
+      activeFilter === 'ALL'
+        ? defaultAccountCode
+        : (activeFilter as InvestAccountCode)
+    );
+    setTickerInput('');
+    setProductNameInput('');
+    setPriceInput('');
+    setAvgBuyPriceInput('');
+    setQtyInput('');
+    setAssetTypeOverride('AUTO');
+  };
+  const handleLookupTicker = async () => {
+    if (!tickerInput.trim() || isLookingUp) return;
+    setIsLookingUp(true);
+    try {
+      const quote = await lookupTickerAction(tickerInput);
+      if (quote.success) {
+        setTickerInput(quote.ticker);
+        setProductNameInput(quote.stockName);
+        setPriceInput(String(quote.currentPrice));
+        setAssetTypeOverride('AUTO');
+        showToast(
+          `네이버증권 조회 완료: ${quote.stockName} · ${quote.currentPrice.toLocaleString()}원 (${quote.assetType})`,
+          'info'
+        );
+      } else {
+        showToast(quote.message || '종목 시세를 불러오지 못했습니다.', 'error');
+      }
+    } catch {
+      showToast('네이버증권 조회 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+  const handleEditHolding = (item: PortfolioHoldingRow) => {
+    const validCode = accountMap[item.account_code]
+      ? (item.account_code as InvestAccountCode)
+      : defaultAccountCode;
+    const avgBuy = Number(item.avg_buy_price) || 0;
+    setEditingHoldingId(item.id);
+    setHoldingAccountCode(validCode);
+    setTickerInput(item.ticker || '');
+    setProductNameInput(item.product_name || '');
+    setPriceInput(String(Number(item.current_price) || 0));
+    setAvgBuyPriceInput(avgBuy > 0 ? String(avgBuy) : '');
+    setQtyInput(String(Number(item.quantity) || 0));
+    setAssetTypeOverride(item.asset_type || 'AUTO');
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const handleSaveHolding = async () => {
+    if (isSavingHolding) return;
+    setIsSavingHolding(true);
+    try {
+      const res = await saveHoldingAction({
+        id: editingHoldingId ?? undefined,
+        accountCode: isMultiAccount ? holdingAccountCode : defaultAccountCode,
+        allowedAccounts,
+        productName: productNameInput,
+        ticker: tickerInput,
+        currentPrice: parseNumericInput(priceInput),
+        avgBuyPrice: parseNumericInput(avgBuyPriceInput),
+        quantity: parseNumericInput(qtyInput),
+        assetTypeOverride,
+      });
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) resetHoldingForm();
+    } catch {
+      showToast('종목 저장 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsSavingHolding(false);
+    }
+  };
+  const handleDeleteHolding = async (
+    id: number,
+    productName: string,
+    amount: number
+  ) => {
+    if (isSavingHolding) return;
+    const confirmed = await confirmDelete({
+      title: '보유 종목을 삭제할까요?',
+      description: `[${productName}] (${amount.toLocaleString()}원) 항목을 포트폴리오에서 영구 삭제합니다.`,
+      confirmLabel: '종목 삭제',
+    });
+    if (!confirmed) return;
+    setIsSavingHolding(true);
+    try {
+      const res = await deleteHoldingAction(id, allowedAccounts);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (editingHoldingId === id) resetHoldingForm();
+    } catch {
+      showToast('종목 삭제 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsSavingHolding(false);
+    }
+  };
+  const handleRefreshAllPrices = async () => {
+    if (isRefreshingAll) return;
+    setIsRefreshingAll(true);
+    try {
+      const res = await refreshHoldingPricesAction(allowedAccounts);
+      showToast(res.message, res.success ? 'info' : 'error');
+    } catch {
+      showToast('실시간 시세 갱신 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsRefreshingAll(false);
+    }
+  };
+  const handleStartEditCash = (code: InvestAccountCode) => {
+    setCashAmountInput(String(stats.cashByAccount[code] || 0));
+    setEditingCashAccount(code);
+  };
+  const handleSaveCash = async (code: InvestAccountCode) => {
+    if (isSavingHolding) return;
+    setIsSavingHolding(true);
+    try {
+      const amt = Math.max(0, Math.round(parseNumericInput(cashAmountInput)));
+      const res = await updateCashHoldingAction(code, amt, allowedAccounts);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) setEditingCashAccount(null);
+    } catch {
+      showToast('현금성 대기자산 저장 중 오류가 발생했습니다.', 'error');
+    } finally {
+      setIsSavingHolding(false);
+    }
+  };
+  const showRiskBar =
+    Boolean(riskLimitConfig) &&
+    activeFilter !== riskLimitConfig?.hideWhenFilterAccount;
+  const isRiskOverLimit =
+    riskLimitConfig !== undefined &&
+    stats.riskRatioPct > riskLimitConfig.limitPct;
+  const normalSaveBtnClass = saveButtonColorClass || styles.defaultSaveBtn;
+  return (
+    <div
+      className={`bg-white border-2 ${styles.cardBorder} rounded-2xl p-5 md:p-6 shadow-xs space-y-5`}
+    >
+      {}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div>
+          <div
+            className={`flex items-center gap-2 text-xs font-bold ${styles.headerText}`}
+          >
+            <PieChart className="w-4 h-4" />
+            <span>실제 투자 포트폴리오 관리 (네이버증권 실시간 현재가 · 종목별 수익률)</span>
+          </div>
+          <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+            {title}
+          </h3>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {stats.latestPriceStr && (
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+              최근 시세 갱신: {stats.latestPriceStr}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleRefreshAllPrices}
+            disabled={isRefreshingAll || stats.investmentAllCount === 0}
+            className={`px-3.5 py-2 rounded-xl ${styles.refreshBtn} disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer`}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isRefreshingAll ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {isRefreshingAll
+                ? '시세 갱신 중...'
+                : '네이버증권 현재가 실시간 갱신'}
+            </span>
+          </button>
+        </div>
+      </div>
+      {}
+      {isMultiAccount && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+            <button
+              type="button"
+              onClick={() => handleFilterClick('ALL')}
+              className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                activeFilter === 'ALL'
+                  ? `bg-white ${styles.activeTab} shadow-xs border border-slate-200`
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {allFilterLabel}
+            </button>
+            {accounts.map((acc) => (
+              <button
+                key={acc.code}
+                type="button"
+                onClick={() => handleFilterClick(acc.code)}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  activeFilter === acc.code
+                    ? `bg-white ${styles.activeTab} shadow-xs border border-slate-200`
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {acc.filterLabel || acc.shortLabel}
+              </button>
+            ))}
+          </div>
+          {infoPill && (
+            <span
+              className={`text-xs font-semibold px-3 py-1 rounded-full border ${
+                infoPillTone === 'teal'
+                  ? 'text-teal-800 bg-teal-50 border-teal-200'
+                  : 'text-indigo-700 bg-indigo-50 border-indigo-200'
+              }`}
+            >
+              {infoPill}
+            </span>
+          )}
+        </div>
+      )}
+      {/* 위험자산 vs 안전자산 법정 한도 막대 바 */}
+      {showRiskBar && riskLimitConfig && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              {riskLimitConfig.titlePrefix && (
+                <span className="font-bold text-slate-800">
+                  {riskLimitConfig.titlePrefix}
+                </span>
+              )}
+              <span className="font-bold text-rose-700 tabular-nums">
+                위험자산: {stats.riskRatioPct.toFixed(1)}% (
+                {stats.riskAmount.toLocaleString()}원)
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-bold text-emerald-700 tabular-nums">
+                안전자산: {stats.safeRatioPct.toFixed(1)}% (
+                {stats.safeAmount.toLocaleString()}원)
+              </span>
+            </div>
+            {stats.riskEvalTotal > 0 && (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold text-[11px] border ${
+                  isRiskOverLimit
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {isRiskOverLimit ? (
+                  <>
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>위험자산 {riskLimitConfig.limitPct}% 한도 초과 주의</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>법정 위험자산 {riskLimitConfig.limitPct}% 한도 준수 중</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          <div className="relative h-3.5 w-full rounded-full bg-slate-200 overflow-hidden flex">
+            <div
+              className="h-full bg-rose-500 transition-all duration-300"
+              style={{ width: `${Math.min(100, stats.riskRatioPct)}%` }}
+            />
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${Math.min(100, stats.safeRatioPct)}%` }}
+            />
+            <div
+              className="absolute top-0 bottom-0 w-0.5 bg-slate-900/70"
+              style={{ left: `${riskLimitConfig.limitPct}%` }}
+              title={`위험자산 한도 ${riskLimitConfig.limitPct}%`}
+            />
+          </div>
+          {riskLimitConfig.showFooterLegend && (
+            <div className="flex justify-between text-[11px] text-slate-500">
+              <span>위험자산 (주식형·섹터 ETF)</span>
+              <span>▲ 법정 한도선 ({riskLimitConfig.limitPct}%)</span>
+              <span>안전자산 (채권혼합·TDF·현금성 대기자산)</span>
+            </div>
+          )}
+        </div>
+      )}
+      {/* 보유 종목 등록 / 수정 폼 (2행 레이아웃으로 매입단가 입력 공간 확보) */}
+      <div
+        ref={formRef}
+        className={`rounded-xl p-4 space-y-3 transition ${
+          editingHoldingId !== null
+            ? 'bg-amber-50/40 border-2 border-amber-400'
+            : 'bg-slate-50/80 border border-slate-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-xs font-bold text-slate-800">
+            {editingHoldingId !== null
+              ? '보유 투자 종목 수정 모드'
+              : '신규 투자 종목 등록 (종목코드 조회 시 상품명·현재가·자산구분 자동 완성)'}
+          </div>
+          {editingHoldingId !== null && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">
+              수정 중
+            </span>
+          )}
+        </div>
+        {/* 1행: 계좌 / 종목코드 / 상품명 / 자산구분 */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          {isMultiAccount && (
+            <div className="md:col-span-2">
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                계좌 선택
+              </label>
+              <select
+                value={holdingAccountCode}
+                onChange={(e) =>
+                  setHoldingAccountCode(e.target.value as InvestAccountCode)
+                }
+                className="w-full h-10 px-2.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              >
+                {accounts.map((acc) => (
+                  <option key={acc.code} value={acc.code}>
+                    {acc.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="md:col-span-3">
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              종목코드 (6자리)
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={tickerInput}
+                onChange={(e) => setTickerInput(e.target.value)}
+                placeholder={tickerPlaceholder}
+                className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-mono font-bold text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={handleLookupTicker}
+                disabled={isLookingUp || !tickerInput.trim()}
+                className="px-3 h-10 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                title="네이버증권에서 종목명과 현재가 조회"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>{isLookingUp ? '조회중' : '조회'}</span>
+              </button>
+            </div>
+          </div>
+          <div className={isMultiAccount ? 'md:col-span-4' : 'md:col-span-6'}>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              상품명
+            </label>
+            <input
+              type="text"
+              value={productNameInput}
+              onChange={(e) => setProductNameInput(e.target.value)}
+              placeholder={productPlaceholder}
+              className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-900"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              자산구분 (자동 판별)
+            </label>
+            <select
+              value={assetTypeOverride}
+              onChange={(e) =>
+                setAssetTypeOverride(
+                  e.target.value as 'AUTO' | '위험자산' | '안전자산'
+                )
+              }
+              className="w-full h-10 px-2.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800"
+            >
+              <option value="AUTO">자동 ({previewAssetType})</option>
+              <option value="위험자산">위험자산 (고정)</option>
+              <option value="안전자산">안전자산 (고정)</option>
+            </select>
+          </div>
+        </div>
+        {/* 2행: 현재가 / 평균 매입단가(선택) / 보유 수량 */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-4">
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              현재가 (원)
+            </label>
+            <input
+              type="number"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              placeholder="종목코드 조회 시 자동 입력"
+              className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-bold text-blue-800 tabular-nums"
+            />
+          </div>
+          <div className="md:col-span-4">
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              평균 매입단가 (원 · 선택, 입력 시 종목별 수익률 산출)
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={avgBuyPriceInput}
+              onChange={(e) => setAvgBuyPriceInput(e.target.value)}
+              placeholder="예: 12450 (미입력 시 수익률 생략)"
+              className="w-full h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 tabular-nums"
+            />
+          </div>
+          <div className="md:col-span-4">
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              현재수량 (주)
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={qtyInput}
+              onChange={(e) => setQtyInput(e.target.value)}
+              placeholder={qtyPlaceholder}
+              className={`w-full h-10 px-3 rounded-xl bg-white border-2 ${styles.qtyBorder} text-xs font-bold text-slate-900 tabular-nums focus:outline-none`}
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="text-xs text-slate-600 tabular-nums">
+            예상 평가금액:{' '}
+            <strong className={styles.previewText}>
+              {previewMetrics.evalAmt.toLocaleString()}원
+            </strong>
+            {previewKoreanWon && (
+              <span className="ml-1 text-[11px] font-semibold text-slate-500">
+                ({previewKoreanWon})
+              </span>
+            )}
+            {previewMetrics.costAmt > 0 && (
+              <span
+                className={`ml-2 font-bold ${
+                  previewMetrics.profit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                · 예상 손익 {previewMetrics.profit >= 0 ? '+' : ''}
+                {previewMetrics.profit.toLocaleString()}원 (
+                {previewMetrics.returnPct >= 0 ? '+' : ''}
+                {previewMetrics.returnPct.toFixed(1)}%)
+              </span>
+            )}
+            {isMultiAccount && (
+              <>
+                {' '}
+                · 계좌:{' '}
+                <strong>{accountMap[holdingAccountCode]?.shortLabel}</strong>
+              </>
+            )}{' '}
+            · 판별:{' '}
+            <strong
+              className={
+                previewAssetType === '안전자산'
+                  ? 'text-emerald-700'
+                  : 'text-rose-700'
+              }
+            >
+              {previewAssetType}
+            </strong>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSaveHolding}
+              disabled={
+                isSavingHolding ||
+                (!productNameInput.trim() && !tickerInput.trim())
+              }
+              className={`px-4 h-10 rounded-xl disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer whitespace-nowrap ${
+                editingHoldingId !== null
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : normalSaveBtnClass
+              }`}
+            >
+              <Save className="w-3.5 h-3.5 shrink-0" />
+              <span>{saveButtonLabel}</span>
+            </button>
+            {editingHoldingId !== null && (
+              <button
+                type="button"
+                onClick={resetHoldingForm}
+                disabled={isSavingHolding}
+                className="px-3.5 h-10 rounded-xl bg-white hover:bg-slate-100 border-2 border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>수정 취소</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {}
+      <div className="md:hidden text-[11px] text-slate-400 text-right -mb-3">
+        ← 표를 좌우로 스크롤할 수 있습니다 (우측 관리 버튼 고정)
+      </div>
+      {}
+      <div className="overflow-x-auto rounded-xl border border-slate-200">
+        <table className="w-full text-left text-xs md:text-sm">
+          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+            <tr>
+              {isMultiAccount && <th className="py-3 px-3 whitespace-nowrap">계좌</th>}
+              <th className="py-3 px-3 whitespace-nowrap">자산구분</th>
+              <th className="py-3 px-3 whitespace-nowrap">상품명</th>
+              <th className="py-3 px-3 whitespace-nowrap">종목코드</th>
+              <th className="py-3 px-3 text-right whitespace-nowrap">현재가 / 매입단가</th>
+              <th className="py-3 px-3 text-right whitespace-nowrap">현재수량</th>
+              <th className="py-3 px-3 text-right whitespace-nowrap">평가금액</th>
+              <th className="py-3 px-3 text-right whitespace-nowrap">종목 손익</th>
+              <th className="py-3 px-3 text-right whitespace-nowrap">비율</th>
+              <th className="py-3 px-3 text-center whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200/80">
+                관리
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200/80 bg-white">
+            {stats.items.map((item) => {
+              const isEditing = editingHoldingId === item.id;
+              const accMeta = accountMap[item.account_code] || accounts[0];
+              return (
+                <tr
+                  key={item.id}
+                  className={`transition ${
+                    isEditing ? 'bg-amber-50' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  {isMultiAccount && (
+                    <td className="py-3 px-3">
+                      <span
+                        className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${accMeta.badgeClass}`}
+                      >
+                        {accMeta.shortLabel}
+                      </span>
+                    </td>
+                  )}
+                  <td className="py-3 px-3">
+                    <span
+                      className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                        item.resolvedAssetType === '안전자산'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      {item.resolvedAssetType}
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 font-semibold text-slate-900 min-w-[160px]">
+                    {item.product_name}
+                    {isEditing && (
+                      <span className="ml-1.5 text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-200 text-amber-900">
+                        수정중
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                    {item.ticker || '-'}
+                  </td>
+                  <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
+                    <div className="font-semibold text-blue-700">
+                      {item.priceNum.toLocaleString()}원
+                    </div>
+                    {item.avgBuyNum > 0 && (
+                      <div className="text-[11px] text-slate-500">
+                        매입 {item.avgBuyNum.toLocaleString()}원
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3 px-3 text-right text-slate-700 tabular-nums whitespace-nowrap">
+                    {item.qtyNum.toLocaleString()}주
+                  </td>
+                  <td className="py-3 px-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                    {item.amount.toLocaleString()}원
+                  </td>
+                  <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
+                    {item.costBasis > 0 ? (
+                      <>
+                        <div
+                          className={`font-bold ${
+                            item.itemProfit >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-600'
+                          }`}
+                        >
+                          {item.itemReturnPct >= 0 ? '+' : ''}
+                          {item.itemReturnPct.toFixed(1)}%
+                        </div>
+                        <div
+                          className={`text-[11px] font-medium ${
+                            item.itemProfit >= 0
+                              ? 'text-emerald-700/90'
+                              : 'text-rose-600/90'
+                          }`}
+                        >
+                          {item.itemProfit >= 0 ? '+' : ''}
+                          {item.itemProfit.toLocaleString()}원
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-slate-400 text-xs">-</span>
+                    )}
+                  </td>
+                  <td
+                    className={`py-3 px-3 text-right font-bold ${styles.weightText} tabular-nums whitespace-nowrap`}
+                  >
+                    {item.weightPct.toFixed(1)}%
+                  </td>
+                  <td
+                    className={`py-3 px-3 sticky right-0 border-l border-slate-200/80 ${
+                      isEditing ? 'bg-amber-50' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleEditHolding(item)}
+                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 transition cursor-pointer"
+                        title="수정"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDeleteHolding(
+                            item.id,
+                            item.product_name,
+                            item.amount
+                          )
+                        }
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                        title="삭제"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {}
+            {visibleCashAccounts.map((code) => {
+              const cashAmt = stats.cashByAccount[code] || 0;
+              const cashPct =
+                stats.filteredEvalTotal > 0
+                  ? (cashAmt / stats.filteredEvalTotal) * 100
+                  : 0;
+              const isEditingThisCash = editingCashAccount === code;
+              const accMeta = accountMap[code] || accounts[0];
+              return (
+                <tr
+                  key={`cash-${code}`}
+                  className="bg-emerald-50/60 hover:bg-emerald-50 transition"
+                >
+                  {isMultiAccount && (
+                    <td className="py-3 px-3">
+                      <span
+                        className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${accMeta.badgeClass}`}
+                      >
+                        {accMeta.shortLabel}
+                      </span>
+                    </td>
+                  )}
+                  <td className="py-3 px-3">
+                    <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200 whitespace-nowrap">
+                      안전자산
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">
+                    현금성 대기자산
+                    <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                      고정
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 text-slate-400">-</td>
+                  <td className="py-3 px-3 text-right text-slate-400">-</td>
+                  <td className="py-3 px-3 text-right text-slate-400">-</td>
+                  <td className="py-3 px-3 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                    {isEditingThisCash ? (
+                      <div className="flex flex-col items-end gap-0.5">
+                        <input
+                          type="number"
+                          value={cashAmountInput}
+                          onChange={(e) => setCashAmountInput(e.target.value)}
+                          className="w-28 h-8 px-2 rounded-lg bg-white border-2 border-emerald-500 text-right text-xs font-bold text-slate-900 tabular-nums"
+                        />
+                        {cashPreviewKoreanWon && (
+                          <span className="text-[10px] font-semibold text-emerald-700">
+                            {cashPreviewKoreanWon}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      `${cashAmt.toLocaleString()}원`
+                    )}
+                  </td>
+                  <td className="py-3 px-3 text-right text-slate-400">-</td>
+                  <td className="py-3 px-3 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                    {cashPct.toFixed(1)}%
+                  </td>
+                  <td className="py-3 px-3 text-center sticky right-0 bg-emerald-50 border-l border-emerald-200/70">
+                    {isEditingThisCash ? (
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveCash(code)}
+                          disabled={isSavingHolding}
+                          className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          저장
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCashAccount(null)}
+                          className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditCash(code)}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        금액 수정
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
+            <tr>
+              <td
+                colSpan={isMultiAccount ? 6 : 5}
+                className="py-3.5 px-3 text-xs md:text-sm"
+              >
+                <span>{totalRowTitle}</span>
+                {stats.filteredEvalTotal > 0 && stats.filteredPrincipal > 0 && (
+                  <span
+                    className={`ml-3 text-xs font-bold tabular-nums ${
+                      stats.filteredProfitKrw >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}
+                  >
+                    ({principalLabel}{' '}
+                    {stats.filteredReturnPct >= 0 ? '+' : ''}
+                    {stats.filteredReturnPct.toFixed(2)}% /{' '}
+                    {stats.filteredProfitKrw >= 0 ? '+' : ''}
+                    {stats.filteredProfitKrw.toLocaleString()}원)
+                  </span>
+                )}
+              </td>
+              <td
+                className={`py-3.5 px-3 text-right text-sm md:text-base ${styles.totalText} tabular-nums whitespace-nowrap`}
+              >
+                {stats.filteredEvalTotal.toLocaleString()}원
+              </td>
+              <td className="py-3.5 px-3 text-right text-xs tabular-nums whitespace-nowrap">
+                {stats.costKnownBasis > 0 ? (
+                  <span
+                    className={
+                      stats.costKnownProfit >= 0
+                        ? 'text-emerald-700'
+                        : 'text-rose-600'
+                    }
+                  >
+                    {stats.costKnownReturnPct >= 0 ? '+' : ''}
+                    {stats.costKnownReturnPct.toFixed(1)}%
+                  </span>
+                ) : (
+                  <span className="text-slate-400">-</span>
+                )}
+              </td>
+              <td className="py-3.5 px-3 text-right text-sm text-slate-900 tabular-nums whitespace-nowrap">
+                {stats.filteredEvalTotal > 0 ? '100.0%' : '0.0%'}
+              </td>
+              <td className="py-3.5 px-3 sticky right-0 bg-slate-100 border-l border-slate-200/80" />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {/* 목표 비중 & 리밸런싱 · 무매도 추가매수 계산기 */}
+      <RebalanceCalculator
+        storageKeyPrefix={`retire_rebal_${allowedAccounts.join('_')}_${activeFilter}`}
+        items={stats.items.map((item) => ({
+          id: item.id,
+          productName: item.product_name,
+          ticker: item.ticker,
+          priceNum: item.priceNum,
+          qtyNum: item.qtyNum,
+          amount: item.amount,
+          weightPct: item.weightPct,
+          resolvedAssetType: item.resolvedAssetType,
+        }))}
+        cashAmount={visibleCashAccounts.reduce(
+          (sum, code) => sum + (stats.cashByAccount[code] || 0),
+          0
+        )}
+        totalEval={stats.filteredEvalTotal}
+        riskLimitPct={showRiskBar ? riskLimitConfig?.limitPct : undefined}
+        theme={theme}
+      />
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/common/RebalanceCalculator.tsx">
+'use client';
+import React, { useState, useMemo } from 'react';
+import {
+  Scale,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  AlertTriangle,
+  CheckCircle2,
+  Sparkles,
+} from 'lucide-react';
+import { usePersistentState } from '@/lib/usePersistentState';
+import { parseNumericInput, formatKoreanWon } from '@/lib/txUtils';
+export interface RebalanceItem {
+  id: number;
+  productName: string;
+  ticker: string;
+  priceNum: number;
+  qtyNum: number;
+  amount: number;
+  weightPct: number;
+  resolvedAssetType: '위험자산' | '안전자산';
+}
+interface RebalanceCalculatorProps {
+  storageKeyPrefix: string;
+  items: RebalanceItem[];
+  cashAmount: number;
+  totalEval: number;
+  riskLimitPct?: number;
+  theme: 'blue' | 'indigo' | 'amber';
+}
+const EMPTY_WEIGHTS: Record<string, number> = {};
+const THEME_ACCENT = {
+  blue: {
+    btnBg: 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200',
+    activeMode: 'bg-blue-600 text-white border-blue-600',
+    inputBorder: 'border-blue-300 focus:border-blue-600 text-blue-900',
+  },
+  indigo: {
+    btnBg: 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200',
+    activeMode: 'bg-indigo-600 text-white border-indigo-600',
+    inputBorder: 'border-indigo-300 focus:border-indigo-600 text-indigo-900',
+  },
+  amber: {
+    btnBg: 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200',
+    activeMode: 'bg-amber-600 text-white border-amber-600',
+    inputBorder: 'border-amber-300 focus:border-amber-600 text-amber-900',
+  },
+} as const;
+export default function RebalanceCalculator({
+  storageKeyPrefix,
+  items,
+  cashAmount,
+  totalEval,
+  riskLimitPct,
+  theme,
+}: RebalanceCalculatorProps) {
+  const styles = THEME_ACCENT[theme];
+  const [isOpen, setIsOpen] = useState(false);
+  const [mode, setMode] = useState<'buyOnly' | 'fullRebalance'>('buyOnly');
+  const [addCashInput, setAddCashInput] = usePersistentState<string>(
+    `${storageKeyPrefix}_add_cash`,
+    '1000000'
+  );
+  const [targetWeights, setTargetWeights] = usePersistentState<
+    Record<string, number>
+  >(`${storageKeyPrefix}_weights`, EMPTY_WEIGHTS);
+  const addCashKrw = Math.max(0, Math.round(parseNumericInput(addCashInput)));
+  const addCashKoreanWon = formatKoreanWon(addCashInput);
+  const calc = useMemo(() => {
+    const postTotal = totalEval + addCashKrw;
+    const cashWeight = Number(targetWeights['CASH'] ?? 0);
+    const rows = items.map((item) => {
+      const key = `H_${item.id}`;
+      const targetPct = Number(targetWeights[key] ?? 0);
+      const targetAmt = Math.round(postTotal * (targetPct / 100));
+      const fullDiffAmt = targetAmt - item.amount;
+      const deficitAmt = Math.max(0, targetAmt - item.amount);
+      return {
+        ...item,
+        key,
+        targetPct,
+        targetAmt,
+        fullDiffAmt,
+        deficitAmt,
+      };
+    });
+    const cashTargetAmt = Math.round(postTotal * (cashWeight / 100));
+    const cashFullDiffAmt = cashTargetAmt - cashAmount;
+    const cashDeficitAmt = Math.max(0, cashTargetAmt - cashAmount);
+    const totalTargetPct =
+      rows.reduce((s, r) => s + r.targetPct, 0) + cashWeight;
+    const targetRiskPct = rows
+      .filter((r) => r.resolvedAssetType === '위험자산')
+      .reduce((s, r) => s + r.targetPct, 0);
+    const sumDeficit =
+      rows.reduce((s, r) => s + r.deficitAmt, 0) + cashDeficitAmt;
+    const plannedRows = rows.map((r) => {
+      let actionAmt = 0;
+      if (mode === 'buyOnly') {
+        if (addCashKrw > 0) {
+          if (sumDeficit > 0) {
+            actionAmt = Math.round(addCashKrw * (r.deficitAmt / sumDeficit));
+          } else if (totalTargetPct > 0) {
+            actionAmt = Math.round(addCashKrw * (r.targetPct / totalTargetPct));
+          }
+        }
+      } else {
+        actionAmt = r.fullDiffAmt;
+      }
+      const shares =
+        r.priceNum > 0
+          ? mode === 'buyOnly'
+            ? Math.floor(actionAmt / r.priceNum)
+            : Math.round(actionAmt / r.priceNum)
+          : 0;
+      const execAmt = r.priceNum > 0 ? shares * r.priceNum : actionAmt;
+      const afterAmt = Math.max(0, r.amount + execAmt);
+      const afterPct = postTotal > 0 ? (afterAmt / postTotal) * 100 : 0;
+      return {
+        ...r,
+        actionAmt,
+        shares,
+        execAmt,
+        afterAmt,
+        afterPct,
+      };
+    });
+    const stockNetSpend = plannedRows.reduce((s, r) => s + r.execAmt, 0);
+    const afterCashAmt = Math.max(0, cashAmount + addCashKrw - stockNetSpend);
+    const afterCashPct = postTotal > 0 ? (afterCashAmt / postTotal) * 100 : 0;
+    const afterRiskAmt = plannedRows
+      .filter((r) => r.resolvedAssetType === '위험자산')
+      .reduce((s, r) => s + r.afterAmt, 0);
+    const afterRiskPct = postTotal > 0 ? (afterRiskAmt / postTotal) * 100 : 0;
+    return {
+      postTotal,
+      cashWeight,
+      cashFullDiffAmt,
+      totalTargetPct,
+      targetRiskPct,
+      plannedRows,
+      stockNetSpend,
+      afterCashAmt,
+      afterCashPct,
+      afterRiskPct,
+    };
+  }, [items, cashAmount, totalEval, addCashKrw, targetWeights, mode]);
+  if (items.length === 0) return null;
+  const handleWeightChange = (key: string, rawVal: string) => {
+    const num = Math.max(0, Math.min(100, Number(rawVal) || 0));
+    setTargetWeights((prev) => ({ ...prev, [key]: num }));
+  };
+  const handleFillCurrentWeights = () => {
+    const next: Record<string, number> = {};
+    let acc = 0;
+    items.forEach((item) => {
+      const rounded = Number(item.weightPct.toFixed(1));
+      next[`H_${item.id}`] = rounded;
+      acc += rounded;
+    });
+    next['CASH'] = Math.max(0, Number((100 - acc).toFixed(1)));
+    setTargetWeights(next);
+  };
+  const handleFillEqualWeights = () => {
+    const next: Record<string, number> = {};
+    const perItem = Number((100 / items.length).toFixed(1));
+    items.forEach((item, idx) => {
+      next[`H_${item.id}`] =
+        idx === items.length - 1
+          ? Math.max(0, Number((100 - perItem * (items.length - 1)).toFixed(1)))
+          : perItem;
+    });
+    next['CASH'] = 0;
+    setTargetWeights(next);
+  };
+  const handleResetWeights = () => {
+    setTargetWeights(EMPTY_WEIGHTS);
+  };
+  const isTargetSumValid = Math.abs(calc.totalTargetPct - 100) < 0.15;
+  const isTargetRiskOver =
+    riskLimitPct !== undefined && calc.targetRiskPct > riskLimitPct + 0.05;
+  return (
+    <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
+      <button
+        type="button"
+        onClick={() => setIsOpen((v) => !v)}
+        className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-100/80 transition cursor-pointer"
+      >
+        <div className="flex items-center gap-2 text-xs md:text-sm font-bold text-slate-800">
+          <Scale className="w-4 h-4 text-slate-600" />
+          <span>목표 비중 & 리밸런싱 · 무매도 추가매수 주수 계산기</span>
+          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+            목표 합계 {calc.totalTargetPct.toFixed(1)}%
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+          <span>{isOpen ? '접기' : '열기'}</span>
+          {isOpen ? (
+            <ChevronUp className="w-4 h-4" />
+          ) : (
+            <ChevronDown className="w-4 h-4" />
+          )}
+        </div>
+      </button>
+      {isOpen && (
+        <div className="p-4 border-t border-slate-200 bg-white space-y-4">
+          {}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  계산 모드
+                </label>
+                <div className="inline-flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMode('buyOnly')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                      mode === 'buyOnly'
+                        ? styles.activeMode
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    무매도 추가매수
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('fullRebalance')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                      mode === 'fullRebalance'
+                        ? styles.activeMode
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    정기 리밸런싱 (매도+매수)
+                  </button>
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-600">
+                    이번 추가 납입금 (원)
+                  </label>
+                  {addCashKoreanWon && (
+                    <span className="text-[10px] font-bold text-blue-700 tabular-nums">
+                      {addCashKoreanWon}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  step={100000}
+                  min={0}
+                  value={addCashInput}
+                  onChange={(e) => setAddCashInput(e.target.value)}
+                  placeholder="예: 1000000"
+                  className={`w-44 h-9 px-3 rounded-lg bg-white border-2 text-xs font-bold tabular-nums focus:outline-none ${styles.inputBorder}`}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleFillCurrentWeights}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${styles.btnBg}`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>현재 비중 복사</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleFillEqualWeights}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+              >
+                종목 균등 배분
+              </button>
+              <button
+                type="button"
+                onClick={handleResetWeights}
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 border border-slate-300 text-slate-600 hover:text-rose-700 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>초기화</span>
+              </button>
+            </div>
+          </div>
+          {}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border tabular-nums ${
+                  isTargetSumValid
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {isTargetSumValid ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  목표 비중 합계: {calc.totalTargetPct.toFixed(1)}%
+                  {!isTargetSumValid &&
+                    ` (${
+                      100 - calc.totalTargetPct > 0 ? '+' : ''
+                    }${(100 - calc.totalTargetPct).toFixed(1)}% 조정 필요)`}
+                </span>
+              </span>
+              {riskLimitPct !== undefined && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border tabular-nums ${
+                    isTargetRiskOver
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-blue-50 text-blue-800 border-blue-200'
+                  }`}
+                >
+                  {isTargetRiskOver ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    목표 위험자산: {calc.targetRiskPct.toFixed(1)}% (실행 후{' '}
+                    {calc.afterRiskPct.toFixed(1)}% / 한도 {riskLimitPct}%)
+                  </span>
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+              납입 후 예상 총 자산: {calc.postTotal.toLocaleString()}원
+            </span>
+          </div>
+          {}
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                <tr>
+                  <th className="py-2.5 px-3 whitespace-nowrap">종목명</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">현재 비중</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">목표 비중 (%)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {mode === 'buyOnly' ? '추천 추가매수' : '매수 / 매도 주수'}
+                  </th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">예상 거래금액</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">실행 후 비중</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 bg-white">
+                {calc.plannedRows.map((row) => (
+                  <tr key={row.id} className="hover:bg-slate-50 transition">
+                    <td className="py-2.5 px-3 font-semibold text-slate-900 min-w-[160px]">
+                      <span
+                        className={`inline-block w-2 h-2 rounded-full mr-1.5 ${
+                          row.resolvedAssetType === '안전자산'
+                            ? 'bg-emerald-500'
+                            : 'bg-rose-500'
+                        }`}
+                      />
+                      {row.productName}
+                      <span className="block text-[10px] font-normal text-slate-400 tabular-nums pl-3.5">
+                        현재가 {row.priceNum.toLocaleString()}원 · 보유{' '}
+                        {row.qtyNum.toLocaleString()}주
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                      {row.weightPct.toFixed(1)}%
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={row.targetPct || ''}
+                          onChange={(e) =>
+                            handleWeightChange(row.key, e.target.value)
+                          }
+                          placeholder="0"
+                          className="w-16 h-7 px-2 rounded-md bg-slate-50 border border-slate-300 text-right text-xs font-bold text-slate-900 tabular-nums focus:bg-white focus:border-blue-500 focus:outline-none"
+                        />
+                        <span className="text-slate-500">%</span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                      {row.shares > 0 ? (
+                        <span className="text-emerald-700">
+                          +{row.shares.toLocaleString()}주 매수
+                        </span>
+                      ) : row.shares < 0 ? (
+                        <span className="text-rose-600">
+                          {row.shares.toLocaleString()}주 매도
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">유지 (0주)</span>
+                      )}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-bold tabular-nums whitespace-nowrap ${
+                        row.execAmt > 0
+                          ? 'text-emerald-700'
+                          : row.execAmt < 0
+                          ? 'text-rose-600'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {row.execAmt > 0
+                        ? `+${row.execAmt.toLocaleString()}원`
+                        : row.execAmt < 0
+                        ? `${row.execAmt.toLocaleString()}원`
+                        : '0원'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                      {row.afterPct.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+                {}
+                <tr className="bg-emerald-50/50">
+                  <td className="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
+                    <span className="inline-block w-2 h-2 rounded-full mr-1.5 bg-emerald-500" />
+                    현금성 대기자산
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                    {totalEval > 0
+                      ? ((cashAmount / totalEval) * 100).toFixed(1)
+                      : '0.0'}
+                    %
+                  </td>
+                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={calc.cashWeight || ''}
+                        onChange={(e) =>
+                          handleWeightChange('CASH', e.target.value)
+                        }
+                        placeholder="0"
+                        className="w-16 h-7 px-2 rounded-md bg-white border border-emerald-300 text-right text-xs font-bold text-slate-900 tabular-nums focus:border-emerald-600 focus:outline-none"
+                      />
+                      <span className="text-slate-500">%</span>
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-slate-500 whitespace-nowrap">
+                    잔여 예수금
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-bold text-emerald-800 tabular-nums whitespace-nowrap">
+                    {calc.afterCashAmt.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                    {calc.afterCashPct.toFixed(1)}%
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot className="bg-slate-100 border-t border-slate-200 font-bold text-slate-800">
+                <tr>
+                  <td colSpan={4} className="py-2.5 px-3 text-xs">
+                    {mode === 'buyOnly'
+                      ? '종목 매수 합계 (단주 잔여금은 예수금에 유지)'
+                      : '종목 순매매 금액 합계'}
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-blue-900 tabular-nums whitespace-nowrap">
+                    {calc.stockNetSpend >= 0 ? '+' : ''}
+                    {calc.stockNetSpend.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                    100.0%
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/common/UiFeedbackProvider.tsx">
+'use client';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useMemo,
+  useRef,
+  useEffect,
+} from 'react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Info,
+  X,
+  Trash2,
+} from 'lucide-react';
+export type ToastTone = 'success' | 'info' | 'error';
+interface ToastItem {
+  id: number;
+  message: string;
+  tone: ToastTone;
+}
+export interface ConfirmDeleteOptions {
+  title: string;
+  description: string;
+  confirmLabel?: string;
+}
+interface UiFeedbackContextValue {
+  showToast: (message: string, tone?: ToastTone) => void;
+  confirmDelete: (options: ConfirmDeleteOptions) => Promise<boolean>;
+}
+type TimeoutHandle = ReturnType<typeof setTimeout>;
+type TimerRegistry = Record<number, TimeoutHandle>;
+const UiFeedbackContext = createContext<UiFeedbackContextValue | null>(null);
+export function useUiFeedback(): UiFeedbackContextValue {
+  const ctx = useContext(UiFeedbackContext);
+  if (!ctx) {
+    throw new Error('useUiFeedback은 UiFeedbackProvider 내부에서 사용해야 합니다.');
+  }
+  return ctx;
+}
+export default function UiFeedbackProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [confirmState, setConfirmState] = useState<ConfirmDeleteOptions | null>(
+    null
+  );
+  const nextToastIdRef = useRef(1);
+  const timersRef = useRef<TimerRegistry>({});
+  const resolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const dismissToast = useCallback((id: number) => {
+    const timer = timersRef.current[id];
+    if (timer) {
+      clearTimeout(timer);
+      delete timersRef.current[id];
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+  const showToast = useCallback(
+    (message: string, tone: ToastTone = 'success') => {
+      if (!message.trim()) return;
+      const id = nextToastIdRef.current++;
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      const timer = setTimeout(() => {
+        delete timersRef.current[id];
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 3400);
+      timersRef.current[id] = timer;
+    },
+    []
+  );
+  const resolveConfirm = useCallback((confirmed: boolean) => {
+    if (resolverRef.current) {
+      resolverRef.current(confirmed);
+      resolverRef.current = null;
+    }
+    setConfirmState(null);
+  }, []);
+  const confirmDelete = useCallback((options: ConfirmDeleteOptions) => {
+    if (resolverRef.current) {
+      resolverRef.current(false);
+      resolverRef.current = null;
+    }
+    setConfirmState(options);
+    return new Promise<boolean>((resolve) => {
+      resolverRef.current = resolve;
+    });
+  }, []);
+  useEffect(() => {
+    if (!confirmState) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') resolveConfirm(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmState, resolveConfirm]);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      Object.values(timers).forEach((timer) => clearTimeout(timer));
+    };
+  }, []);
+  const value = useMemo(
+    () => ({ showToast, confirmDelete }),
+    [showToast, confirmDelete]
+  );
+  return (
+    <UiFeedbackContext.Provider value={value}>
+      {children}
+      {}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-22 md:bottom-24 left-4 right-4 md:left-auto md:right-6 z-[60] flex flex-col gap-2 md:max-w-md pointer-events-none"
+        >
+          {toasts.map((toast) => {
+            const toneClasses =
+              toast.tone === 'error'
+                ? 'bg-rose-950/95 text-rose-50 border-rose-700'
+                : toast.tone === 'info'
+                ? 'bg-slate-900/95 text-blue-50 border-blue-700/80'
+                : 'bg-slate-900/95 text-emerald-50 border-emerald-700/80';
+            return (
+              <div
+                key={toast.id}
+                className={`pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-xl border shadow-lg backdrop-blur text-xs md:text-sm font-medium ${toneClasses}`}
+              >
+                {toast.tone === 'error' ? (
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                ) : toast.tone === 'info' ? (
+                  <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                )}
+                <span className="flex-1 leading-snug">{toast.message}</span>
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  className="text-slate-400 hover:text-white transition cursor-pointer p-0.5"
+                  aria-label="알림 닫기"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {}
+      {confirmState && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+          onClick={() => resolveConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-100 text-rose-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-slate-900">
+                  {confirmState.title}
+                </h3>
+                <p className="text-xs md:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                  {confirmState.description}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => resolveConfirm(false)}
+                className="px-4 h-10 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold transition cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => resolveConfirm(true)}
+                className="px-4 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{confirmState.confirmLabel || '삭제 확인'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </UiFeedbackContext.Provider>
+  );
+}
+</file>
+
+<file path="src/components/DashboardShell.tsx">
+'use client';
+import React, { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
+import {
+  Layers,
+  Landmark,
+  Briefcase,
+  Coins,
+  ShieldAlert,
+  Map,
+  HeartHandshake,
+  BellRing,
+  Lock,
+} from 'lucide-react';
+import {
+  AccountRow,
+  TransactionRow,
+  MilestoneRow,
+  PolicyRuleRow,
+  PolicyProposalRow,
+  TabKey,
+  PortfolioHoldingRow,
+  IsaCycleRow,
+  SpouseUnitChangeRow,
+  AssetSnapshotRow,
+} from '@/types/pension';
+import { lockScreenAction } from '@/app/actions/auth';
+import UiFeedbackProvider from '@/components/common/UiFeedbackProvider';
+import TotalPensionTab from '@/components/tabs/TotalPensionTab';
+function TabLoadingSkeleton() {
+  return (
+    <div className="space-y-6 animate-pulse">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+        <div className="h-4 w-48 bg-slate-200 rounded" />
+        <div className="h-7 w-80 bg-slate-200 rounded" />
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2">
+          <div className="h-24 bg-slate-100 rounded-xl" />
+          <div className="h-24 bg-slate-100 rounded-xl" />
+          <div className="h-24 bg-slate-100 rounded-xl" />
+          <div className="h-24 bg-slate-100 rounded-xl" />
+        </div>
+      </div>
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+        <div className="h-5 w-64 bg-slate-200 rounded" />
+        <div className="h-40 bg-slate-100 rounded-xl" />
+      </div>
+    </div>
+  );
+}
+const NationalPensionTab = dynamic(
+  () => import('@/components/tabs/NationalPensionTab'),
+  { loading: () => <TabLoadingSkeleton /> }
+);
+const RetirementPensionTab = dynamic(
+  () => import('@/components/tabs/RetirementPensionTab'),
+  { loading: () => <TabLoadingSkeleton /> }
+);
+const PersonalPensionTab = dynamic(
+  () => import('@/components/tabs/PersonalPensionTab'),
+  { loading: () => <TabLoadingSkeleton /> }
+);
+const EmergencyFundTab = dynamic(
+  () => import('@/components/tabs/EmergencyFundTab'),
+  { loading: () => <TabLoadingSkeleton /> }
+);
+const RoadmapTab = dynamic(() => import('@/components/tabs/RoadmapTab'), {
+  loading: () => <TabLoadingSkeleton />,
+});
+const SpousePensionTab = dynamic(
+  () => import('@/components/tabs/SpousePensionTab'),
+  { loading: () => <TabLoadingSkeleton /> }
+);
+const PolicyUpdateDrawer = dynamic(
+  () => import('@/components/PolicyUpdateDrawer')
+);
+interface DashboardShellProps {
+  accounts: AccountRow[];
+  npsTransactions: TransactionRow[];
+  dcTransactions: TransactionRow[];
+  dcHoldings: PortfolioHoldingRow[];
+  personalTransactions: TransactionRow[];
+  personalHoldings: PortfolioHoldingRow[];
+  emergencyTransactions: TransactionRow[];
+  emergencyHoldings: PortfolioHoldingRow[];
+  isaCycles: IsaCycleRow[];
+  milestones: MilestoneRow[];
+  policyRules: PolicyRuleRow[];
+  policyProposals: PolicyProposalRow[];
+  spouseUnitChanges: SpouseUnitChangeRow[];
+  assetSnapshots: AssetSnapshotRow[];
+}
+export default function DashboardShell({
+  accounts,
+  npsTransactions,
+  dcTransactions,
+  dcHoldings,
+  personalTransactions,
+  personalHoldings,
+  emergencyTransactions,
+  emergencyHoldings,
+  isaCycles,
+  milestones,
+  policyRules,
+  policyProposals,
+  spouseUnitChanges,
+  assetSnapshots,
+}: DashboardShellProps) {
+  const router = useRouter();
+  const [isLockPending, startLockTransition] = useTransition();
+  const [activeTab, setActiveTab] = useState<TabKey>('total');
+  const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
+  const [isLocking, setIsLocking] = useState(false);
+  const isLockBusy = isLocking || isLockPending;
+  const dcAccount = accounts.find((a) => a.account_code === 'DC_SHINHAN');
+  const pendingCount = policyProposals.filter(
+    (p) => p.status === 'PENDING'
+  ).length;
+  const handleLockScreen = async () => {
+    if (isLockBusy) return;
+    setIsLocking(true);
+    try {
+      await lockScreenAction();
+      startLockTransition(() => {
+        router.refresh();
+      });
+    } catch {
+      setIsLocking(false);
+    }
+  };
+  const handleTabChange = (nextTab: TabKey) => {
+    setActiveTab(nextTab);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+  const tabs: {
+    key: TabKey;
+    label: string;
+    subLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { key: 'total', label: '1. 총연금', subLabel: '통합·시기비교', icon: Layers },
+    {
+      key: 'national',
+      label: '2. 국민연금',
+      subLabel: '현재·명목가치',
+      icon: Landmark,
+    },
+    {
+      key: 'retirement',
+      label: '3. 퇴직연금',
+      subLabel: 'DC·25년수령',
+      icon: Briefcase,
+    },
+    {
+      key: 'personal',
+      label: '4. 개인연금',
+      subLabel: '배당전환수급',
+      icon: Coins,
+    },
+    {
+      key: 'emergency',
+      label: '5. 비상금',
+      subLabel: 'ISA·연금2학자금',
+      icon: ShieldAlert,
+    },
+    { key: 'roadmap', label: '6. 로드맵', subLabel: '8대실행일정', icon: Map },
+    {
+      key: 'spouse',
+      label: '7. 배우자',
+      subLabel: '사학·공제회',
+      icon: HeartHandshake,
+    },
+  ];
+  return (
+    <UiFeedbackProvider>
+      <div className="min-h-screen bg-[#f4f6f9] text-slate-900 pb-28">
+        <header className="border-b border-slate-200 bg-white/95 backdrop-blur sticky top-0 z-20 px-4 py-3.5 md:px-8 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                  retire-plan
+                </span>
+                <span className="text-xs font-medium text-slate-500">
+                  1979.08.18생 · 정년 2044.08 · 연금개시 2044.09 (만 65세)
+                </span>
+              </div>
+              <h1 className="text-lg md:text-xl font-bold text-slate-900 mt-1">
+                만 65세 월 300만 원 연금 & 학자금 통합 관리 시스템
+              </h1>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsPolicyModalOpen(true)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                  pendingCount > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                }`}
+              >
+                <BellRing
+                  className={`w-4 h-4 ${
+                    pendingCount > 0
+                      ? 'text-amber-600 animate-bounce'
+                      : 'text-blue-600'
+                  }`}
+                />
+                <span>
+                  {pendingCount > 0
+                    ? `정책 변경 감지 (${pendingCount}건 승인 대기)`
+                    : '정부 정책 관리·점검'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLockScreen}
+                disabled={isLockBusy}
+                className="px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 transition cursor-pointer disabled:opacity-50"
+                title="화면 즉시 잠금 (PIN 인증 필요)"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isLockBusy ? '잠금 중...' : '잠금'}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="max-w-6xl mx-auto p-4 md:p-8">
+          {activeTab === 'total' && (
+            <TotalPensionTab
+              accounts={accounts}
+              npsTransactions={npsTransactions}
+              dcTransactions={dcTransactions}
+              dcHoldings={dcHoldings}
+              personalTransactions={personalTransactions}
+              personalHoldings={personalHoldings}
+              emergencyTransactions={emergencyTransactions}
+              emergencyHoldings={emergencyHoldings}
+              isaCycles={isaCycles}
+              milestones={milestones}
+              policyRules={policyRules}
+              spouseUnitChanges={spouseUnitChanges}
+              assetSnapshots={assetSnapshots}
+              onNavigateTab={handleTabChange}
+            />
+          )}
+          {activeTab === 'national' && (
+            <NationalPensionTab
+              npsTransactions={npsTransactions}
+              policyRules={policyRules}
+            />
+          )}
+          {activeTab === 'retirement' && (
+            <RetirementPensionTab
+              account={dcAccount}
+              dcTransactions={dcTransactions}
+              dcHoldings={dcHoldings}
+              policyRules={policyRules}
+            />
+          )}
+          {activeTab === 'personal' && (
+            <PersonalPensionTab
+              personalTransactions={personalTransactions}
+              personalHoldings={personalHoldings}
+              policyRules={policyRules}
+            />
+          )}
+          {activeTab === 'emergency' && (
+            <EmergencyFundTab
+              emergencyTransactions={emergencyTransactions}
+              emergencyHoldings={emergencyHoldings}
+              isaCycles={isaCycles}
+              policyRules={policyRules}
+            />
+          )}
+          {activeTab === 'roadmap' && <RoadmapTab milestones={milestones} />}
+          {activeTab === 'spouse' && (
+            <SpousePensionTab spouseUnitChanges={spouseUnitChanges} />
+          )}
+        </main>
+        <nav className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1.5 md:px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+          <div className="max-w-6xl mx-auto grid grid-cols-7 gap-0.5 md:gap-2">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => handleTabChange(tab.key)}
+                  className={`flex flex-col items-center justify-center py-2 px-0.5 md:px-1 rounded-xl transition cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-50 text-blue-700 border border-blue-200 shadow-xs'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 border border-transparent'
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 md:w-5 md:h-5 mb-1 ${
+                      isActive ? 'text-blue-600' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="text-[10px] md:text-xs font-bold leading-tight whitespace-nowrap">
+                    {tab.label}
+                  </span>
+                  <span
+                    className={`hidden md:block text-[10px] mt-0.5 ${
+                      isActive
+                        ? 'text-blue-600/80 font-medium'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {tab.subLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+        {isPolicyModalOpen && (
+          <PolicyUpdateDrawer
+            isOpen={isPolicyModalOpen}
+            onClose={() => setIsPolicyModalOpen(false)}
+            policyRules={policyRules}
+            policyProposals={policyProposals}
+          />
+        )}
+      </div>
+    </UiFeedbackProvider>
+  );
+}
+</file>
+
+<file path="src/components/PinGate.tsx">
+'use client';
+import React, { useState, useEffect, useCallback, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { Lock, Delete } from 'lucide-react';
+import { verifyPinAction } from '@/app/actions/auth';
+interface PinGateProps {
+  initialUnlocked: boolean;
+  children: React.ReactNode;
+}
+export default function PinGate({ initialUnlocked, children }: PinGateProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [pin, setPin] = useState<string>('');
+  const [rememberDevice, setRememberDevice] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const isBusy = isSubmitting || isPending;
+  const handleVerify = useCallback(
+    async (targetPin: string) => {
+      if (targetPin.length !== 6 || isSubmitting) return;
+      setIsSubmitting(true);
+      setErrorMsg('');
+      try {
+        const result = await verifyPinAction(targetPin, rememberDevice);
+        if (result.success) {
+          setPin('');
+          startTransition(() => {
+            router.refresh();
+          });
+        } else {
+          setErrorMsg(result.message || 'PIN 번호가 올바르지 않습니다.');
+          setPin('');
+        }
+      } catch {
+        setErrorMsg('인증 중 오류가 발생했습니다. 다시 시도해 주세요.');
+        setPin('');
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [rememberDevice, isSubmitting, router]
+  );
+  const handleDigit = useCallback(
+    (digit: string) => {
+      if (isBusy || pin.length >= 6) return;
+      setErrorMsg('');
+      const nextPin = pin + digit;
+      setPin(nextPin);
+      if (nextPin.length === 6) {
+        setTimeout(() => handleVerify(nextPin), 80);
+      }
+    },
+    [handleVerify, isBusy, pin]
+  );
+  const handleBackspace = useCallback(() => {
+    if (isBusy) return;
+    setErrorMsg('');
+    setPin((prev) => prev.slice(0, -1));
+  }, [isBusy]);
+  const handleClear = useCallback(() => {
+    if (isBusy) return;
+    setErrorMsg('');
+    setPin('');
+  }, [isBusy]);
+  useEffect(() => {
+    if (initialUnlocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspace();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleClear();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [initialUnlocked, handleDigit, handleBackspace, handleClear]);
+  if (initialUnlocked) {
+    return <>{children}</>;
+  }
+  return (
+    <div className="min-h-screen bg-[#f4f6f9] text-slate-900 flex items-center justify-center p-4 select-none">
+      <div className="w-full max-w-sm bg-white border border-slate-200/90 rounded-3xl p-6 md:p-8 shadow-xl shadow-slate-200/60 space-y-6">
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center mx-auto text-blue-600">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">
+            연금 & 학자금 마스터플랜
+          </h1>
+          <p className="text-xs text-slate-500">
+            6자리 보안 PIN 번호를 입력해 주세요
+          </p>
+        </div>
+        <div className="flex justify-center gap-3 py-2">
+          {[0, 1, 2, 3, 4, 5].map((idx) => {
+            const isFilled = idx < pin.length || isPending;
+            return (
+              <div
+                key={idx}
+                className={`w-4 h-4 rounded-full transition-all duration-150 ${
+                  isFilled
+                    ? 'bg-blue-600 scale-110 shadow-sm'
+                    : 'bg-slate-100 border-2 border-slate-300'
+                }`}
+              />
+            );
+          })}
+        </div>
+        <div className="h-5 text-center">
+          {errorMsg ? (
+            <p className="text-xs font-semibold text-rose-600 animate-pulse">
+              {errorMsg}
+            </p>
+          ) : isPending ? (
+            <p className="text-xs font-semibold text-emerald-700">
+              인증 완료! 자산 데이터를 불러오는 중...
+            </p>
+          ) : isSubmitting ? (
+            <p className="text-xs font-medium text-blue-600">
+              PIN 번호 확인 중...
+            </p>
+          ) : (
+            <p className="text-xs text-slate-400">
+              키보드 숫자키 또는 아래 버튼을 눌러주세요
+            </p>
+          )}
+        </div>
+        <label className="flex items-center justify-center gap-2 text-xs font-medium text-slate-700 cursor-pointer py-1">
+          <input
+            type="checkbox"
+            checked={rememberDevice}
+            onChange={(e) => setRememberDevice(e.target.checked)}
+            className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+          />
+          <span>이 기기에서 자동 로그인 유지 (1년)</span>
+        </label>
+        <div className="grid grid-cols-3 gap-2.5">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
+            <button
+              key={num}
+              type="button"
+              onClick={() => handleDigit(num)}
+              disabled={isBusy}
+              className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-blue-50 active:text-blue-700 border border-slate-200 text-lg font-bold text-slate-800 transition cursor-pointer"
+            >
+              {num}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleClear}
+            disabled={isBusy}
+            className="h-14 rounded-2xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-500 transition cursor-pointer"
+          >
+            초기화
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDigit('0')}
+            disabled={isBusy}
+            className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-100 active:bg-blue-50 active:text-blue-700 border border-slate-200 text-lg font-bold text-slate-800 transition cursor-pointer"
+          >
+            0
+          </button>
+          <button
+            type="button"
+            onClick={handleBackspace}
+            disabled={isBusy}
+            className="h-14 rounded-2xl bg-white hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 transition cursor-pointer"
+          >
+            <Delete className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="src/components/PolicyUpdateDrawer.tsx">
+'use client';
+import React, { useState } from 'react';
+import {
+  X,
+  BellRing,
+  SearchCheck,
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  ExternalLink,
+  PlusCircle,
+  ShieldCheck,
+  AlertTriangle,
+  Trash2,
+} from 'lucide-react';
+import { PolicyRuleRow, PolicyProposalRow } from '@/types/pension';
+import { formatPolicyNumber } from '@/lib/policyUtils';
+import {
+  checkPolicyUpdatesAction,
+  approvePolicyProposalAction,
+  rejectPolicyProposalAction,
+  rollbackPolicyProposalAction,
+  createManualPolicyProposalAction,
+  deletePolicyProposalAction,
+} from '@/app/actions/policy';
+import { useUiFeedback } from '@/components/common/UiFeedbackProvider';
+interface PolicyUpdateDrawerProps {
+  isOpen: boolean;
+  onClose: () => void;
+  policyRules: PolicyRuleRow[];
+  policyProposals: PolicyProposalRow[];
+}
+export default function PolicyUpdateDrawer({
+  isOpen,
+  onClose,
+  policyRules,
+  policyProposals,
+}: PolicyUpdateDrawerProps) {
+  const { showToast, confirmDelete } = useUiFeedback();
+  const [innerTab, setInnerTab] = useState<'pending' | 'active' | 'history'>(
+    'pending'
+  );
+  const [isScanning, setIsScanning] = useState(false);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState('');
+  const [editValues, setEditValues] = useState<Record<number, string>>({});
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualRuleKey, setManualRuleKey] = useState('NPS_A_VALUE');
+  const [manualYear, setManualYear] = useState(2027);
+  const [manualValue, setManualValue] = useState('3289316');
+  const [manualSummary, setManualSummary] = useState(
+    '2027년 국민연금 전체 가입자 평균소득월액(A값) 3% 인상 고시 반영'
+  );
+  if (!isOpen) return null;
+  const pendingList = policyProposals.filter((p) => p.status === 'PENDING');
+  const historyList = policyProposals.filter((p) => p.status !== 'PENDING');
+  const uniqueRules = Array.from(
+    new Map(policyRules.map((r) => [r.rule_key, r])).values()
+  );
+  const handleScanNow = async () => {
+    setIsScanning(true);
+    setNoticeMsg('');
+    try {
+      const res = await checkPolicyUpdatesAction();
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'info' : 'error');
+      if (res.insertedCount > 0) setInnerTab('pending');
+    } catch {
+      const msg = '정책 점검 중 오류가 발생했습니다.';
+      setNoticeMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+  const handleApprove = async (proposal: PolicyProposalRow) => {
+    setBusyId(proposal.id);
+    setNoticeMsg('');
+    try {
+      const editedStr = editValues[proposal.id];
+      const overrideNum =
+        editedStr !== undefined && editedStr.trim() !== ''
+          ? Number(editedStr.replace(/,/g, ''))
+          : undefined;
+      const res = await approvePolicyProposalAction(proposal.id, overrideNum);
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'success' : 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const handleReject = async (id: number) => {
+    setBusyId(id);
+    setNoticeMsg('');
+    try {
+      const res = await rejectPolicyProposalAction(id);
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'info' : 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const handleRollback = async (id: number) => {
+    setBusyId(id);
+    setNoticeMsg('');
+    try {
+      const res = await rollbackPolicyProposalAction(id);
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'info' : 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const handleDeleteHistory = async (item: PolicyProposalRow) => {
+    const confirmed = await confirmDelete({
+      title: '정책 이력을 삭제할까요?',
+      description: `[${item.effective_year}년] ${item.label} (${formatPolicyNumber(
+        item.proposed_value_num,
+        item.unit
+      )}) 처리 이력을 목록에서 영구 삭제합니다.`,
+      confirmLabel: '이력 삭제',
+    });
+    if (!confirmed) return;
+    setBusyId(item.id);
+    setNoticeMsg('');
+    try {
+      const res = await deletePolicyProposalAction(item.id);
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'success' : 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const handleManualSubmit = async () => {
+    const val = Number(manualValue.replace(/,/g, ''));
+    if (Number.isNaN(val)) return;
+    setIsScanning(true);
+    try {
+      const res = await createManualPolicyProposalAction({
+        ruleKey: manualRuleKey,
+        effectiveYear: manualYear,
+        proposedValueNum: val,
+        summary: manualSummary,
+        lawBasis: `${manualYear}년 공식 고시 기준`,
+      });
+      setNoticeMsg(res.message);
+      showToast(res.message, res.success ? 'success' : 'error');
+      setShowManualForm(false);
+      setInnerTab('pending');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-3 md:p-6">
+      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-4xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
+              <BellRing className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base md:text-lg font-bold text-slate-900">
+                정부 연금·세법 정책 자동 감지 & 원클릭 승인센터
+              </h2>
+              <p className="text-xs text-slate-500">
+                변경된 법령을 감지하면 변경 전·후 수치와 출처를 확인한 뒤 버튼 한 번으로 앱 전체에 반영합니다.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl hover:bg-slate-200/70 text-slate-500 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-white">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setInnerTab('pending')}
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                innerTab === 'pending'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              승인 대기함 ({pendingList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab('active')}
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                innerTab === 'active'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              적용 중인 정책 ({policyRules.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setInnerTab('history')}
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                innerTab === 'history'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              승인·거절 이력 ({historyList.length})
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowManualForm((v) => !v)}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>직접 등록/테스트</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleScanNow}
+              disabled={isScanning}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
+            >
+              <SearchCheck className="w-4 h-4" />
+              <span>
+                {isScanning ? '정부 정책 검색 중...' : '최신 정부 정책 지금 점검'}
+              </span>
+            </button>
+          </div>
+        </div>
+        {noticeMsg && (
+          <div className="mx-5 mt-3 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-800 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>{noticeMsg}</span>
+          </div>
+        )}
+        {showManualForm && (
+          <div className="mx-5 mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-xs font-bold text-slate-800">
+              정책 변경안 수동 등록 (원클릭 승인·롤백 기능 테스트용)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <select
+                value={manualRuleKey}
+                onChange={(e) => setManualRuleKey(e.target.value)}
+                className="h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-800"
+              >
+                {uniqueRules.map((r) => (
+                  <option key={r.rule_key} value={r.rule_key}>
+                    [{r.category}] {r.label} ({r.unit})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                value={manualYear}
+                onChange={(e) => setManualYear(Number(e.target.value))}
+                placeholder="시행 연도 (예: 2027)"
+                className="h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-800"
+              />
+              <input
+                type="text"
+                value={manualValue}
+                onChange={(e) => setManualValue(e.target.value)}
+                placeholder="변경할 수치"
+                className="h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs font-bold text-blue-700"
+              />
+            </div>
+            <div className="flex flex-col md:flex-row gap-2">
+              <input
+                type="text"
+                value={manualSummary}
+                onChange={(e) => setManualSummary(e.target.value)}
+                placeholder="변경 사유 및 요약"
+                className="flex-1 h-10 px-3 rounded-xl bg-white border border-slate-300 text-xs text-slate-800"
+              />
+              <button
+                type="button"
+                onClick={handleManualSubmit}
+                disabled={isScanning}
+                className="px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+              >
+                승인 대기함에 올리기
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="p-5 overflow-y-auto flex-1 space-y-4">
+          {innerTab === 'pending' && (
+            <>
+              {pendingList.length === 0 ? (
+                <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-10 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                  <div className="text-sm font-bold text-slate-800">
+                    현재 승인 대기 중인 정부 정책 변경안이 없습니다.
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    상단의 [최신 정부 정책 지금 점검]을 눌러 확인하거나, [직접 등록/테스트]로 승인 흐름을 바로 체험해 보세요.
+                  </p>
+                </div>
+              ) : (
+                pendingList.map((p) => {
+                  const editedVal =
+                    editValues[p.id] !== undefined
+                      ? editValues[p.id]
+                      : String(p.proposed_value_num);
+                  return (
+                    <div
+                      key={p.id}
+                      className="bg-white border-2 border-amber-200 rounded-2xl p-4 md:p-5 space-y-3 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                            {p.category} · {p.effective_year}년 시행
+                          </span>
+                          <span
+                            className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                              p.confidence_status === '시행확정'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {p.confidence_status}
+                          </span>
+                          {p.change_type === 'LOGIC_NOTICE' && (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" /> 공식 구조 변경 참고
+                            </span>
+                          )}
+                        </div>
+                        {p.source_url && (
+                          <a
+                            href={p.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"
+                          >
+                            <span>출처 확인</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">
+                          {p.label}
+                        </h3>
+                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                          {p.summary}
+                        </p>
+                        {p.law_basis && (
+                          <div className="text-[11px] font-medium text-slate-500 mt-1">
+                            근거 법령/고시: {p.law_basis}
+                          </div>
+                        )}
+                      </div>
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 text-sm tabular-nums">
+                          <div>
+                            <div className="text-[11px] text-slate-500">
+                              현재 적용값
+                            </div>
+                            <div className="font-bold text-slate-600">
+                              {formatPolicyNumber(p.current_value_num, p.unit)}
+                            </div>
+                          </div>
+                          <span className="text-slate-400 font-bold">→</span>
+                          <div>
+                            <div className="text-[11px] text-blue-700 font-semibold">
+                              감지된 변경값 (수정 가능, 단위: {p.unit})
+                            </div>
+                            <input
+                              type="text"
+                              value={editedVal}
+                              onChange={(e) =>
+                                setEditValues((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.value,
+                                }))
+                              }
+                              className="mt-0.5 h-9 w-40 px-2.5 rounded-lg bg-white border-2 border-blue-400 font-bold text-blue-800 text-sm tabular-nums"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleReject(p.id)}
+                            disabled={busyId === p.id}
+                            className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-700 hover:text-rose-700 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>무시</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(p)}
+                            disabled={busyId === p.id}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              {busyId === p.id
+                                ? '적용 중...'
+                                : '원클릭 승인 및 DB 적용'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </>
+          )}
+          {innerTab === 'active' && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3">분류</th>
+                    <th className="py-2.5 px-3">시행 연도</th>
+                    <th className="py-2.5 px-3">정책 항목</th>
+                    <th className="py-2.5 px-3 text-right">적용 수치</th>
+                    <th className="py-2.5 px-3">근거 법령</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/80 bg-white">
+                  {policyRules.map((r) => (
+                    <tr key={r.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-bold text-blue-700">
+                        {r.category}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-700">
+                        {r.effective_year}년
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        {r.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-bold text-emerald-700 tabular-nums">
+                        {formatPolicyNumber(r.value_num, r.unit)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500">
+                        {r.law_basis}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {innerTab === 'history' && (
+            <div className="space-y-3">
+              {historyList.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-500">
+                  아직 처리된 정책 승인·거절 이력이 없습니다.
+                </div>
+              ) : (
+                historyList.map((h) => (
+                  <div
+                    key={h.id}
+                    className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                            h.status === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {h.status === 'APPROVED' ? '승인 적용됨' : '무시됨'}
+                        </span>
+                        <span className="text-xs font-bold text-slate-900">
+                          [{h.effective_year}년] {h.label}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 tabular-nums">
+                        {formatPolicyNumber(h.current_value_num, h.unit)} →{' '}
+                        <strong>
+                          {formatPolicyNumber(h.proposed_value_num, h.unit)}
+                        </strong>{' '}
+                        ({h.summary})
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {h.status === 'APPROVED' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRollback(h.id)}
+                          disabled={busyId === h.id}
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-xs font-bold text-amber-800 flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>이전 값으로 되돌리기</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHistory(h)}
+                        disabled={busyId === h.id}
+                        className="p-2 rounded-lg bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-500 hover:text-rose-600 transition cursor-pointer"
+                        title="이력 삭제"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+</file>
+
+</files>
