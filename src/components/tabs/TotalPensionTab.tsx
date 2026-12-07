@@ -33,6 +33,7 @@ import {
 } from '@/types/pension';
 import { getPolicyValue } from '@/lib/policyUtils';
 import { simulateDcRetirement, getDcTaxPolicyRates } from '@/lib/dcTaxUtils';
+import { DcPayoutMode, simulateDcDividendMode } from '@/lib/dcDividendUtils';
 import { simulatePersonalPension } from '@/lib/personalPensionUtils';
 import { formatTxDate } from '@/lib/dateUtils';
 import {
@@ -174,6 +175,18 @@ export default function TotalPensionTab({
     'retire_sim_dc_service_years',
     22
   );
+  const [dcPayoutMode, setDcPayoutMode] = usePersistentState<DcPayoutMode>(
+    'retire_sim_dc_payout_mode',
+    'dividend100'
+  );
+  const [dcDivYieldPct, setDcDivYieldPct] = usePersistentState<number>(
+    'retire_sim_dc_div_yield',
+    3.2
+  );
+  const [dcDivGrowthPct, setDcDivGrowthPct] = usePersistentState<number>(
+    'retire_sim_dc_div_growth',
+    4.5
+  );
 
   // 3) 4번 개인연금 탭과 localStorage 키 완전 동기화
   const [personalMonthlyAddInput, setPersonalMonthlyAddInput] =
@@ -300,6 +313,9 @@ export default function TotalPensionTab({
     setNpsMode('plan240A');
     setNpsDelayYears(0);
     setDcAccumReturnPct(5.0);
+    setDcPayoutMode('dividend100');
+    setDcDivYieldPct(3.2);
+    setDcDivGrowthPct(4.5);
     setPersonalAccumReturnPct(6.0);
     setPersonalDivYieldPct(3.8);
     setPersonalMonthlyAddInput('750000');
@@ -507,8 +523,24 @@ export default function TotalPensionTab({
       currentMonth,
       currentYearDepositedKrw: assetSummary.dcCurrentYearDeposited,
     });
-    const dcMonthlyNominal = dcSim.avgMonthlyNet;
-    const dcMonthlyReal = Math.round(dcMonthlyNominal / NOMINAL_FACTOR_2044);
+
+    const dcDivSim = simulateDcDividendMode({
+      projectedCorpusKrw: dcSim.projectedCorpus,
+      serviceYears: dcServiceYears,
+      dividendYieldPct: dcDivYieldPct,
+      dividendGrowthPct: dcDivGrowthPct,
+      splitMonthlyNominalKrw: dcSim.avgMonthlyNet,
+      splitPayoutYears: dcPayoutYears,
+    });
+
+    const dcMonthlyNominal =
+      dcPayoutMode === 'dividend100'
+        ? dcDivSim.firstYearMonthlyNetNominal
+        : dcSim.avgMonthlyNet;
+    const dcMonthlyReal =
+      dcPayoutMode === 'dividend100'
+        ? dcDivSim.firstYearMonthlyNetReal
+        : Math.round(dcMonthlyNominal / NOMINAL_FACTOR_2044);
 
     const personalMonthlyAdd = Math.max(
       0,
@@ -557,7 +589,12 @@ export default function TotalPensionTab({
       dcPayoutYears: dcSim.payoutYears,
       dcMonthlyReal,
       dcMonthlyNominal,
-      dcTaxSaved: dcSim.totalRetireTaxSaved,
+      dcTaxSaved:
+        dcPayoutMode === 'dividend100'
+          ? dcDivSim.totalRetireTaxSaved30yr
+          : dcSim.totalRetireTaxSaved,
+      dcPrincipalExhaustAge: dcDivSim.principalExhaustAge,
+      dcCrossoverAge: dcDivSim.crossoverAge,
       personalProjectedCorpus,
       personalAnnualGross: personalSim.annualGrossDividend,
       personalIsaTransfer,
@@ -582,6 +619,9 @@ export default function TotalPensionTab({
     dcPayoutReturnPct,
     dcPayoutYears,
     dcServiceYears,
+    dcPayoutMode,
+    dcDivYieldPct,
+    dcDivGrowthPct,
     taxPolicyRates,
     currentYear,
     currentMonth,
@@ -656,12 +696,18 @@ export default function TotalPensionTab({
       {
         code: 'DC',
         name: '2층 신한은행 DC 퇴직연금',
-        role: `${pensionSim.dcPayoutYears}년 분할수령`,
+        role:
+          dcPayoutMode === 'dividend100'
+            ? `연금저축 이전 · 월배당 ${dcDivYieldPct.toFixed(1)}%`
+            : `${pensionSim.dcPayoutYears}년 분할수령`,
         tab: 'retirement',
         principal: assetSummary.dcPurePrincipal,
         evalAmt: assetSummary.dcEval,
         isInvestment: true,
-        note: '정년 시 퇴직금 전용 IRP 이전 · 30~50% 감면',
+        note:
+          dcPayoutMode === 'dividend100'
+            ? '정년 시 타증권사 IRP→연금저축 100% 전액이체 · 미국배당다우존스 월배당 (원금 소진 전 1,500만 한도 미포함)'
+            : '정년 시 퇴직금 전용 IRP 이전 · 30–50% 감면',
       },
       {
         code: 'PS1',
@@ -719,7 +765,13 @@ export default function TotalPensionTab({
           : 0;
       return { ...r, profit, returnPct, weightPct };
     });
-  }, [assetSummary, scheduleStats, pensionSim.dcPayoutYears]);
+  }, [
+    assetSummary,
+    scheduleStats,
+    pensionSim.dcPayoutYears,
+    dcPayoutMode,
+    dcDivYieldPct,
+  ]);
 
   // 5. 배우자 연금 & 부부 합산 시뮬레이션 (은퇴시점별 × 공백기 운용형태별)
   const spouseCurrentUnits = useMemo(() => {
@@ -1028,11 +1080,15 @@ export default function TotalPensionTab({
               </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
-              국민연금 + 신한 DC(세후) + 미래에셋 개인연금 배당(세후) 통합 비교
+              국민연금 + 신한 DC(
+              {dcPayoutMode === 'dividend100'
+                ? '연금저축 100% 월배당'
+                : `${pensionSim.dcPayoutYears}년 분할`}
+              ) + 미래에셋 개인연금 배당(세후) 통합 비교
             </h3>
           </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={`px-3 py-1 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
                 pensionSim.totalMonthlyReal >= TARGET_MONTHLY_REAL_KRW
@@ -1052,6 +1108,31 @@ export default function TotalPensionTab({
               </span>
             </span>
 
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDcPayoutMode('dividend100')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  dcPayoutMode === 'dividend100'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                DC 100% 월배당
+              </button>
+              <button
+                type="button"
+                onClick={() => setDcPayoutMode('split25')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  dcPayoutMode === 'split25'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                DC {pensionSim.dcPayoutYears}년 분할
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleResetTotalSim}
@@ -1064,115 +1145,169 @@ export default function TotalPensionTab({
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3.5">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              국민연금 기준
-            </label>
-            <select
-              value={npsMode}
-              onChange={(e) => setNpsMode(e.target.value as NpsMode)}
-              className="w-full h-9 px-2 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
-            >
-              <option value="plan240A">240개월 완성 (권장)</option>
-              <option value="actualChunap">실제 DB 추납 반영</option>
-              <option value="base221">기본 221개월만</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              국민연금 지연 수령
-            </label>
-            <select
-              value={npsDelayYears}
-              onChange={(e) =>
-                setNpsDelayYears(Number(e.target.value) as 0 | 1 | 2 | 3)
-              }
-              className="w-full h-9 px-2 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
-            >
-              <option value={0}>정상 (만 65세 · 0%)</option>
-              <option value={1}>1년 지연 (만 66세 · +7.2%)</option>
-              <option value={2}>2년 지연 (만 67세 · +14.4%)</option>
-              <option value={3}>3년 지연 (만 68세 · +21.6%)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              DC 수익률:{' '}
-              <span className="text-emerald-700">
-                {dcAccumReturnPct.toFixed(1)}%
-              </span>
-            </label>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              step={0.5}
-              value={dcAccumReturnPct}
-              onChange={(e) => setDcAccumReturnPct(Number(e.target.value))}
-              className="w-full accent-emerald-600 mt-2 cursor-pointer"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              개인연금 수익률:{' '}
-              <span className="text-indigo-700">
-                {personalAccumReturnPct.toFixed(1)}%
-              </span>
-            </label>
-            <input
-              type="range"
-              min={2}
-              max={12}
-              step={0.5}
-              value={personalAccumReturnPct}
-              onChange={(e) =>
-                setPersonalAccumReturnPct(Number(e.target.value))
-              }
-              className="w-full accent-indigo-600 mt-2 cursor-pointer"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between gap-1 mb-1">
-              <label className="block text-[11px] font-bold text-slate-700">
-                개인연금 월 적립
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3.5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                국민연금 기준
               </label>
-              {personalMonthlyKoreanWon && (
-                <span className="text-[10px] font-bold text-indigo-700 tabular-nums">
-                  {personalMonthlyKoreanWon}
-                </span>
-              )}
+              <select
+                value={npsMode}
+                onChange={(e) => setNpsMode(e.target.value as NpsMode)}
+                className="w-full h-9 px-2 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              >
+                <option value="plan240A">240개월 완성 (권장)</option>
+                <option value="actualChunap">실제 DB 추납 반영</option>
+                <option value="base221">기본 221개월만</option>
+              </select>
             </div>
-            <input
-              type="number"
-              step={50000}
-              value={personalMonthlyAddInput}
-              onChange={(e) => setPersonalMonthlyAddInput(e.target.value)}
-              className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-900 tabular-nums"
-            />
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                국민연금 지연 수령
+              </label>
+              <select
+                value={npsDelayYears}
+                onChange={(e) =>
+                  setNpsDelayYears(Number(e.target.value) as 0 | 1 | 2 | 3)
+                }
+                className="w-full h-9 px-2 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              >
+                <option value={0}>정상 (만 65세 · 0%)</option>
+                <option value={1}>1년 지연 (만 66세 · +7.2%)</option>
+                <option value={2}>2년 지연 (만 67세 · +14.4%)</option>
+                <option value={3}>3년 지연 (만 68세 · +21.6%)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                DC 적립 수익률:{' '}
+                <span className="text-emerald-700">
+                  {dcAccumReturnPct.toFixed(1)}%
+                </span>
+              </label>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                step={0.5}
+                value={dcAccumReturnPct}
+                onChange={(e) => setDcAccumReturnPct(Number(e.target.value))}
+                className="w-full accent-emerald-600 mt-2 cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                개인연금 수익률:{' '}
+                <span className="text-indigo-700">
+                  {personalAccumReturnPct.toFixed(1)}%
+                </span>
+              </label>
+              <input
+                type="range"
+                min={2}
+                max={12}
+                step={0.5}
+                value={personalAccumReturnPct}
+                onChange={(e) =>
+                  setPersonalAccumReturnPct(Number(e.target.value))
+                }
+                className="w-full accent-indigo-600 mt-2 cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-[11px] font-bold text-slate-700">
+                  개인연금 월 적립
+                </label>
+                {personalMonthlyKoreanWon && (
+                  <span className="text-[10px] font-bold text-indigo-700 tabular-nums">
+                    {personalMonthlyKoreanWon}
+                  </span>
+                )}
+              </div>
+              <input
+                type="number"
+                step={50000}
+                value={personalMonthlyAddInput}
+                onChange={(e) => setPersonalMonthlyAddInput(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                개인연금 배당률:{' '}
+                <span className="text-blue-700">
+                  {personalDivYieldPct.toFixed(1)}%
+                </span>
+              </label>
+              <input
+                type="range"
+                min={2}
+                max={7}
+                step={0.2}
+                value={personalDivYieldPct}
+                onChange={(e) => setPersonalDivYieldPct(Number(e.target.value))}
+                className="w-full accent-blue-600 mt-2 cursor-pointer"
+              />
+            </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              정년 전환 배당률:{' '}
-              <span className="text-blue-700">
-                {personalDivYieldPct.toFixed(1)}%
-              </span>
-            </label>
-            <input
-              type="range"
-              min={2}
-              max={7}
-              step={0.2}
-              value={personalDivYieldPct}
-              onChange={(e) => setPersonalDivYieldPct(Number(e.target.value))}
-              className="w-full accent-blue-600 mt-2 cursor-pointer"
-            />
-          </div>
+          {dcPayoutMode === 'dividend100' && (
+            <div className="pt-3 border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+              <div className="text-[11px] font-bold text-emerald-800">
+                DC 연금저축 이전 후 100% 월배당 설정
+                <span className="block text-[10px] font-medium text-slate-500 mt-0.5">
+                  {pensionSim.dcCrossoverAge
+                    ? `만 ${pensionSim.dcCrossoverAge}세부터 분할수령 역전 · `
+                    : ''}
+                  {pensionSim.dcPrincipalExhaustAge
+                    ? `만 ${pensionSim.dcPrincipalExhaustAge - 1}세까지 1,500만 한도 미포함`
+                    : '35년 이상 한도 미포함'}
+                </span>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 mb-1">
+                  <span>DC 전환 초기 배당률 (실유입)</span>
+                  <span className="text-emerald-700 tabular-nums">
+                    연 {dcDivYieldPct.toFixed(1)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2.5}
+                  max={10.0}
+                  step={0.1}
+                  value={dcDivYieldPct}
+                  onChange={(e) => setDcDivYieldPct(Number(e.target.value))}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 mb-1">
+                  <span>DC 연평균 배당성장률</span>
+                  <span className="text-indigo-700 tabular-nums">
+                    연 +{dcDivGrowthPct.toFixed(1)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={8.0}
+                  step={0.5}
+                  value={dcDivGrowthPct}
+                  onChange={(e) => setDcDivGrowthPct(Number(e.target.value))}
+                  className="w-full accent-indigo-600 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 월 300만 원 목표 달성 게이지 바 */}
@@ -1226,7 +1361,8 @@ export default function TotalPensionTab({
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              2층 DC 퇴직연금 ({pensionSim.dcMonthlyReal.toLocaleString()}원)
+              2층 DC ({dcPayoutMode === 'dividend100' ? '100% 월배당' : '분할수령'}{' '}
+              {pensionSim.dcMonthlyReal.toLocaleString()}원)
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
@@ -1271,12 +1407,32 @@ export default function TotalPensionTab({
               <tr className="hover:bg-slate-50 transition">
                 <td className="py-3.5 px-4 font-bold text-emerald-800 flex items-center gap-2 whitespace-nowrap">
                   <Briefcase className="w-4 h-4 shrink-0" />
-                  <span>2층 신한은행 DC 퇴직연금</span>
+                  <span>
+                    2층 신한은행 DC (
+                    {dcPayoutMode === 'dividend100'
+                      ? '연금저축 100% 월배당'
+                      : `${pensionSim.dcPayoutYears}년 분할`}
+                    )
+                  </span>
                 </td>
                 <td className="py-3.5 px-4 text-xs text-slate-600">
-                  {pensionSim.dcPayoutYears}년 분할(만 65~{65 + pensionSim.dcPayoutYears}
-                  세) · 퇴직소득세 30~50% 감면 (약{' '}
-                  {pensionSim.dcTaxSaved.toLocaleString()}원 절세)
+                  {dcPayoutMode === 'dividend100' ? (
+                    <>
+                      타증권사 IRP→연금저축 전액이체 · 배당 {dcDivYieldPct.toFixed(1)}%
+                      (연 +{dcDivGrowthPct.toFixed(1)}% 성장 · 종신) ·{' '}
+                      <span className="font-bold text-emerald-700">
+                        {pensionSim.dcPrincipalExhaustAge
+                          ? `만 ${pensionSim.dcPrincipalExhaustAge - 1}세까지 1,500만 한도 미포함`
+                          : '원금 소진 전 1,500만 한도 미포함'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {pensionSim.dcPayoutYears}년 분할(만 65–
+                      {65 + pensionSim.dcPayoutYears}세) · 퇴직소득세 30–50% 감면
+                      (약 {pensionSim.dcTaxSaved.toLocaleString()}원 절세)
+                    </>
+                  )}
                 </td>
                 <td className="py-3.5 px-4 text-right font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                   {pensionSim.dcCorpus.toLocaleString()}원
@@ -1369,6 +1525,9 @@ export default function TotalPensionTab({
         taxPolicyRates={taxPolicyRates}
         currentYear={currentYear}
         currentMonth={currentMonth}
+        dcPayoutMode={dcPayoutMode}
+        dcDivYieldPct={dcDivYieldPct}
+        dcDivGrowthPct={dcDivGrowthPct}
       />
 
       {/* 3. 계좌별 실시간 자산 현황 통합표 */}
@@ -1481,6 +1640,7 @@ export default function TotalPensionTab({
           </table>
         </div>
       </div>
+
       {/* 3-2. 전 계좌 통합 종목(티커) 합산 & 자산군 집중도 */}
       <UnifiedHoldingsCard holdings={allHoldings} />
 
@@ -1902,12 +2062,15 @@ export default function TotalPensionTab({
           </div>
         </div>
       </div>
+
       {/* 5. 부부 통합 생애 현금흐름 타임라인 차트 (2029~2089) */}
       <CoupleCashflowChart
         npsMonthlyReal={pensionSim.npsMonthlyReal}
         npsDelayYears={npsDelayYears}
         dcMonthlyReal={pensionSim.dcMonthlyReal}
-        dcPayoutYears={pensionSim.dcPayoutYears}
+        dcPayoutYears={
+          dcPayoutMode === 'dividend100' ? 45 : pensionSim.dcPayoutYears
+        }
         personalMonthlyReal={pensionSim.personalMonthlyReal}
         activeSpouseSim={activeSpouseSim}
         spouseReinvestMode={spouseReinvestMode}

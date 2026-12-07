@@ -24,6 +24,7 @@ import {
 } from '@/types/pension';
 import { getPolicyValue } from '@/lib/policyUtils';
 import { simulateDcRetirement, getDcTaxPolicyRates } from '@/lib/dcTaxUtils';
+import { DcPayoutMode, simulateDcDividendMode } from '@/lib/dcDividendUtils';
 import { formatTxDate, getTodayDateStr } from '@/lib/dateUtils';
 import {
   isDividendTx,
@@ -41,6 +42,7 @@ import PortfolioSection, {
 } from '@/components/common/PortfolioSection';
 import { useUiFeedback } from '@/components/common/UiFeedbackProvider';
 import LedgerFilterBar from '@/components/common/LedgerFilterBar';
+import DcDividendModePanel from '@/components/dc/DcDividendModePanel';
 
 interface RetirementPensionTabProps {
   account?: AccountRow;
@@ -148,7 +150,7 @@ export default function RetirementPensionTab({
     handleYearChange: handleDcYearChange,
   } = useLedgerFilter(dcTransactions, getTxYear);
 
-  // 퇴직소득세 감면 & 분할 수령 시뮬레이터 파라미터 (1번 총연금 탭과 동일 키 공유)
+  // 퇴직소득세 감면 & 수령 방식 시뮬레이터 파라미터 (1번 총연금 탭과 동일 키 공유)
   const [baseAnnualDepositInput, setBaseAnnualDepositInput] =
     usePersistentState<string>('retire_sim_dc_annual_deposit', '5800000');
   const [wageGrowthPct, setWageGrowthPct] = usePersistentState<number>(
@@ -171,6 +173,18 @@ export default function RetirementPensionTab({
     'retire_sim_dc_service_years',
     22
   );
+  const [payoutMode, setPayoutMode] = usePersistentState<DcPayoutMode>(
+    'retire_sim_dc_payout_mode',
+    'dividend100'
+  );
+  const [divYieldPct, setDivYieldPct] = usePersistentState<number>(
+    'retire_sim_dc_div_yield',
+    3.2
+  );
+  const [divGrowthPct, setDivGrowthPct] = usePersistentState<number>(
+    'retire_sim_dc_div_growth',
+    4.5
+  );
 
   const handleResetDcSim = () => {
     setBaseAnnualDepositInput('5800000');
@@ -179,6 +193,9 @@ export default function RetirementPensionTab({
     setPayoutReturnPct(3.0);
     setPayoutYears(25);
     setServiceYears(22);
+    setPayoutMode('dividend100');
+    setDivYieldPct(3.2);
+    setDivGrowthPct(4.5);
     showToast('DC 시뮬레이터 설정을 기본값으로 복원했습니다.', 'info');
   };
 
@@ -303,6 +320,30 @@ export default function RetirementPensionTab({
     ]
   );
 
+  const dcDivSim = useMemo(
+    () =>
+      simulateDcDividendMode({
+        projectedCorpusKrw: dcSim.projectedCorpus,
+        serviceYears,
+        dividendYieldPct: divYieldPct,
+        dividendGrowthPct: divGrowthPct,
+        splitMonthlyNominalKrw: dcSim.avgMonthlyNet,
+        splitPayoutYears: payoutYears,
+        pensionTax55to69Pct: taxPolicyRates.pensionTax55to69Pct,
+        pensionTax70to79Pct: taxPolicyRates.pensionTax70to79Pct,
+        pensionTax80PlusPct: taxPolicyRates.pensionTax80PlusPct,
+      }),
+    [
+      dcSim.projectedCorpus,
+      dcSim.avgMonthlyNet,
+      serviceYears,
+      divYieldPct,
+      divGrowthPct,
+      payoutYears,
+      taxPolicyRates,
+    ]
+  );
+
   const durationComparisons = useMemo(
     () =>
       [15, 20, 25, 30].map((yr) =>
@@ -416,7 +457,11 @@ export default function RetirementPensionTab({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold">
             <Briefcase className="w-4 h-4" />
-            <span>3. 2층 DC형 퇴직연금 상세 (신한은행 → 정년 시 퇴직금 전용 IRP)</span>
+            <span>
+              {payoutMode === 'dividend100'
+                ? '3. 2층 DC형 퇴직연금 상세 (신한은행 → 타 증권사 IRP → 연금저축 100% 월배당)'
+                : '3. 2층 DC형 퇴직연금 상세 (신한은행 → 정년 시 퇴직금 전용 IRP)'}
+            </span>
           </div>
           <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
             DB 정책 연동: 위험자산 {riskLimitPct}% · 감면{' '}
@@ -425,11 +470,12 @@ export default function RetirementPensionTab({
           </span>
         </div>
         <h2 className="text-xl md:text-2xl font-bold text-slate-900">
-          {dcSim.startYm} 개시 – {dcSim.endYm} 종료 ({dcSim.payoutYears}년 분할 · 세후 월 평균{' '}
-          {dcSim.avgMonthlyNet.toLocaleString()}원)
+          {payoutMode === 'dividend100'
+            ? `2044.09 개시 – 종신 수령 (연금저축 100% 월배당 · 첫해 현재가치 월 ${dcDivSim.firstYearMonthlyNetReal.toLocaleString()}원 / 명목 ${dcDivSim.firstYearMonthlyNetNominal.toLocaleString()}원)`
+            : `${dcSim.startYm} 개시 – ${dcSim.endYm} 종료 (${dcSim.payoutYears}년 분할 · 세후 월 평균 ${dcSim.avgMonthlyNet.toLocaleString()}원)`}
         </h2>
         <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-          신한은행 DC 계좌의 순수 납입 원금과 실제 ETF 포트폴리오(네이버증권 실시간 시세 연동)를 바탕으로, 정년 적립금과 퇴직소득세 감면 세후 수령액을 자동 계산합니다.
+          신한은행 DC 계좌의 순수 납입 원금과 실제 ETF 포트폴리오(네이버증권 실시간 시세 연동)를 바탕으로, 정년 적립금과 타 증권사 연금저축 이전 월배당 · 분할수령 세후 실수령액을 자동 계산합니다.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-5">
@@ -513,7 +559,9 @@ export default function RetirementPensionTab({
               {dcSim.projectedCorpus.toLocaleString()}원
             </div>
             <div className="text-xs text-emerald-800 font-semibold mt-1 tabular-nums">
-              연금 수령 절세액 약 {dcSim.totalRetireTaxSaved.toLocaleString()}원
+              {payoutMode === 'dividend100'
+                ? `30년 누적 퇴직세 절감 약 ${dcDivSim.totalRetireTaxSaved30yr.toLocaleString()}원`
+                : `연금 수령 절세액 약 ${dcSim.totalRetireTaxSaved.toLocaleString()}원`}
             </div>
           </div>
         </div>
@@ -539,14 +587,31 @@ export default function RetirementPensionTab({
         saveButtonColorClass="bg-emerald-600 hover:bg-emerald-700"
       />
 
-      {/* 퇴직소득세 감면 & 분할 수령 시뮬레이터 */}
-      <div className="bg-white border-2 border-emerald-200 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
+      {/* 타 증권사 연금저축 이전 후 100% 월배당 모드 비교 & 4단계 실행 가이드 */}
+      <DcDividendModePanel
+        payoutMode={payoutMode}
+        onChangePayoutMode={setPayoutMode}
+        divYieldPct={divYieldPct}
+        onChangeDivYieldPct={setDivYieldPct}
+        divGrowthPct={divGrowthPct}
+        onChangeDivGrowthPct={setDivGrowthPct}
+        projectedCorpusKrw={dcSim.projectedCorpus}
+        serviceYears={serviceYears}
+        splitMonthlyNominalKrw={dcSim.avgMonthlyNet}
+        splitPayoutYears={payoutYears}
+        pensionTax55to69Pct={taxPolicyRates.pensionTax55to69Pct}
+        pensionTax70to79Pct={taxPolicyRates.pensionTax70to79Pct}
+        pensionTax80PlusPct={taxPolicyRates.pensionTax80PlusPct}
+      />
+
+      {/* 퇴직소득세 감면 & 적립금 · 분할 수령 시뮬레이터 */}
+      <div className="bg-white border-2 border-blue-200 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-700">
+            <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
               <SlidersHorizontal className="w-4 h-4" />
               <span>
-                퇴직소득세 감면 & {dcSim.payoutYears}년 분할 수령 세후 실수령액 시뮬레이터
+                정년 적립금 산출 · 퇴직소득세 감면 & {dcSim.payoutYears}년 분할 수령 상세 시뮬레이터
               </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
@@ -637,7 +702,7 @@ export default function RetirementPensionTab({
 
           <div>
             <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              수령기 수익률:{' '}
+              수령기 수익률(분할):{' '}
               <span className="text-indigo-700">
                 {payoutReturnPct.toFixed(1)}%
               </span>
@@ -655,7 +720,7 @@ export default function RetirementPensionTab({
 
           <div>
             <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              연금 수령 기간
+              분할 수령 기간 (비교용)
             </label>
             <select
               value={payoutYears}
@@ -716,7 +781,7 @@ export default function RetirementPensionTab({
 
           <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4">
             <div className="text-xs font-medium text-emerald-700">
-              {dcSim.payoutYears}년 연금 수령 시 퇴직세 절감
+              {dcSim.payoutYears}년 분할 수령 시 퇴직세 절감
             </div>
             <div className="text-lg font-bold text-emerald-800 mt-1 tabular-nums">
               -{dcSim.totalRetireTaxSaved.toLocaleString()}원 절세
@@ -729,7 +794,7 @@ export default function RetirementPensionTab({
 
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4">
             <div className="text-xs font-medium text-blue-700">
-              세후 월 평균 실수령액 ({dcSim.totalMonths}개월)
+              분할 수령 세후 월 평균 ({dcSim.totalMonths}개월)
             </div>
             <div className="text-lg font-bold text-blue-900 mt-1 tabular-nums">
               월 {dcSim.avgMonthlyNet.toLocaleString()}원
@@ -745,7 +810,7 @@ export default function RetirementPensionTab({
           <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
             <CalendarRange className="w-4 h-4 text-emerald-600" />
             <span>
-              연차별 구간 세후 월 실수령액 (세법상 원금 선인출 → 운용수익 후인출 적용)
+              분할 수령 연차별 구간 세후 월 실수령액 (세법상 원금 선인출 → 운용수익 후인출 적용)
             </span>
           </h4>
 
@@ -797,7 +862,7 @@ export default function RetirementPensionTab({
 
         <div className="space-y-2.5">
           <h4 className="text-sm font-bold text-slate-900">
-            수령 기간별(15년 · 20년 · 25년 · 30년) 월 실수령액 및 총 세금 비교
+            분할 수령 기간별(15년 · 20년 · 25년 · 30년) 월 실수령액 및 총 세금 비교
           </h4>
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs md:text-sm">

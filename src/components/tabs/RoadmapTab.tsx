@@ -20,6 +20,7 @@ import {
   saveMilestoneRecordAction,
 } from '@/app/actions/roadmap';
 import { useUiFeedback } from '@/components/common/UiFeedbackProvider';
+import DcTransferRoadmapGuide from '@/components/roadmap/DcTransferRoadmapGuide';
 
 interface RoadmapTabProps {
   milestones: MilestoneRow[];
@@ -113,7 +114,8 @@ export default function RoadmapTab({ milestones }: RoadmapTabProps) {
             </span>
           </div>
           <h2 className="text-xl md:text-2xl font-bold text-slate-900">
-            추납 · 적립 · ISA 만기 전환 · 학자금 인출 · 정년 배당 전환 8단계 일정
+            추납 · 적립 · ISA 전환 · 학자금 인출 · DC 이전 및 정년 배당 전환{' '}
+            {progressStats.total}단계 일정
           </h2>
           <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
             각 단계의 완료 버튼을 눌러 진행 상태를 바로 체크하고, 실제 실행일·실행 금액·메모를 기록해 두세요.
@@ -125,7 +127,7 @@ export default function RoadmapTab({ milestones }: RoadmapTabProps) {
             <span className="font-bold text-slate-800">
               {progressStats.nextStep
                 ? `다음 예정 단계: STEP ${progressStats.nextStep.step_no} (${progressStats.nextStep.target_period}) · ${progressStats.nextStep.title}`
-                : '모든 8단계 마스터 로드맵 실행을 완료했습니다!'}
+                : `모든 ${progressStats.total}단계 마스터 로드맵 실행을 완료했습니다!`}
             </span>
             <span className="font-bold text-indigo-700 tabular-nums">
               {progressStats.pct.toFixed(1)}%
@@ -140,7 +142,7 @@ export default function RoadmapTab({ milestones }: RoadmapTabProps) {
         </div>
       </div>
 
-      {/* 2. 8단계 마일스톤 체크리스트 카드 */}
+      {/* 2. 마일스톤 체크리스트 카드 */}
       <div className="grid grid-cols-1 gap-3.5">
         {milestones.map((m) => {
           const isEditing = editingId === m.id;
@@ -356,7 +358,10 @@ export default function RoadmapTab({ milestones }: RoadmapTabProps) {
         })}
       </div>
 
-      {/* 3. 하단 고정 주의사항 */}
+      {/* 3. DC 퇴직연금 타 증권사 이전 & 100% 월배당 전환 4단계 실행 가이드 */}
+      <DcTransferRoadmapGuide />
+
+      {/* 4. 하단 고정 주의사항 (연금저축 1번 / 2번 분리 운용 가이드) */}
       <div className="bg-amber-50/70 border-2 border-amber-300 rounded-2xl p-5 md:p-6 shadow-xs space-y-4">
         <div className="flex items-start gap-3">
           <div className="p-2 rounded-xl bg-amber-100 text-amber-800 shrink-0 mt-0.5">
@@ -395,7 +400,7 @@ export default function RoadmapTab({ milestones }: RoadmapTabProps) {
           <div className="bg-white border border-amber-200/90 rounded-xl p-4 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-800">
               <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200">
-                2단계 · 매년 1~2월
+                2단계 · 매년 1–2월
               </span>
               <span>연말정산 간소화에서 연금저축2 체크 해제</span>
             </div>

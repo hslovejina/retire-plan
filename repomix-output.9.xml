@@ -2466,17 +2466,6 @@ export interface AssetSnapshotRow {
 }
 </file>
 
-<file path="vercel.json">
-{
-  "crons": [
-    {
-      "path": "/api/cron/check-policy",
-      "schedule": "0 0 1 * *"
-    }
-  ]
-}
-</file>
-
 <file path="tsconfig.json">
 {
   "compilerOptions": {
@@ -2511,6 +2500,17 @@ export interface AssetSnapshotRow {
     "**/*.mts"
   ],
   "exclude": ["node_modules"]
+}
+</file>
+
+<file path="vercel.json">
+{
+  "crons": [
+    {
+      "path": "/api/cron/check-policy",
+      "schedule": "0 0 1 * *"
+    }
+  ]
 }
 </file>
 
