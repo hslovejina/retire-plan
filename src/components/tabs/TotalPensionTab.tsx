@@ -60,6 +60,7 @@ import {
   ReinvestMode,
   PrivatePensionTaxMode,
   KTC_BASE_UNITS,
+  KTC_DEFAULT_INSTALLMENT_RATE_PCT,
   formatYmDot,
   simulateSpouseScenario,
 } from '@/lib/spousePensionUtils';
@@ -215,6 +216,10 @@ export default function TotalPensionTab({
       'retire_sim_spouse_tps_tax',
       'progressive'
     );
+  const [spouseKtcRatePct, setSpouseKtcRatePct] = usePersistentState<number>(
+    'retire_sim_spouse_ktc_rate',
+    KTC_DEFAULT_INSTALLMENT_RATE_PCT
+  );
 
   // CSV 백업 및 일괄 시세갱신용 전체 통합 데이터
   const allTransactions = useMemo(
@@ -773,7 +778,7 @@ export default function TotalPensionTab({
     dcDivYieldPct,
   ]);
 
-  // 5. 배우자 연금 & 부부 합산 시뮬레이션 (은퇴시점별 × 공백기 운용형태별)
+  // 5. 배우자 연금 & 부부 합산 시뮬레이션 (은퇴시점별 × 공백기 운용형태별 × 공제회 변동금리)
   const spouseCurrentUnits = useMemo(() => {
     if (spouseUnitChanges.length === 0) return KTC_BASE_UNITS;
     const sorted = [...spouseUnitChanges].sort((a, b) =>
@@ -791,6 +796,7 @@ export default function TotalPensionTab({
           reinvestMode: spouseReinvestMode,
           reinvestReturnPct: spouseReinvestReturnPct,
           tpsTaxMode: spouseTpsTaxMode,
+          ktcInstallmentRatePct: spouseKtcRatePct,
         })
       ),
     [
@@ -798,6 +804,7 @@ export default function TotalPensionTab({
       spouseReinvestMode,
       spouseReinvestReturnPct,
       spouseTpsTaxMode,
+      spouseKtcRatePct,
     ]
   );
 
@@ -838,6 +845,7 @@ export default function TotalPensionTab({
         reinvestMode: m.key,
         reinvestReturnPct: spouseReinvestReturnPct,
         tpsTaxMode: spouseTpsTaxMode,
+        ktcInstallmentRatePct: spouseKtcRatePct,
       });
 
       const reinvestCorpus =
@@ -867,6 +875,7 @@ export default function TotalPensionTab({
     spouseUnitChanges,
     spouseReinvestReturnPct,
     spouseTpsTaxMode,
+    spouseKtcRatePct,
     pensionSim.totalMonthlyReal,
   ]);
 
@@ -894,6 +903,7 @@ export default function TotalPensionTab({
         onRefreshPrices={handleRefreshAllAccounts}
         onNavigateTab={onNavigateTab}
       />
+
       {/* 1. 상단 통합 KPI 마스터 카드 + 전 계좌 시세갱신 · CSV 백업 도구바 */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -901,7 +911,7 @@ export default function TotalPensionTab({
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <div className="flex items-center gap-2 text-blue-700 text-xs font-bold">
                 <Layers className="w-4 h-4" />
-                <span>1. 총연금 · 비상금 실시간 통합 대시보드 (2~7번 탭 DB 연동)</span>
+                <span>1. 총연금 · 비상금 실시간 통합 대시보드 (2–7번 탭 DB 연동)</span>
               </div>
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
                 정년(2044.08)까지 약 {scheduleStats.retireYears}년 · 로드맵{' '}
@@ -1030,7 +1040,7 @@ export default function TotalPensionTab({
               <>
                 <div className="text-xl font-bold text-slate-500 mt-1">-</div>
                 <div className="text-[11px] text-slate-500 mt-1">
-                  3~5번 탭 원장·종목 등록 시 산출
+                  3–5번 탭 원장·종목 등록 시 산출
                 </div>
               </>
             )}
@@ -1666,6 +1676,9 @@ export default function TotalPensionTab({
               <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-[11px] tabular-nums">
                 배우자 장기저축 {spouseCurrentUnits.toLocaleString()}구좌 반영
               </span>
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[11px] tabular-nums">
+                분할급여 연 {spouseKtcRatePct.toFixed(2)}%
+              </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
               배우자 은퇴시점 · 공백기 운용형태별 수령액 & 내 3층 연금 합산 (2026년 현재가치 세후)
@@ -1687,7 +1700,7 @@ export default function TotalPensionTab({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4">
             <div className="text-xs font-semibold text-blue-700">
-              ① 나의 3층 연금 (2044.09 만 65세~)
+              ① 나의 3층 연금 (2044.09 만 65세–)
             </div>
             <div className="text-xl font-bold text-blue-950 mt-1 tabular-nums">
               월 {pensionSim.totalMonthlyReal.toLocaleString()}원
@@ -1809,9 +1822,35 @@ export default function TotalPensionTab({
               }
               className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
             >
-              <option value="progressive">누진 간이세액표 (6.23~7.98%)</option>
+              <option value="progressive">누진 간이세액표 (6.23–7.98%)</option>
               <option value="flat524">현행 단일세율 (5.24%)</option>
             </select>
+          </div>
+        </div>
+
+        {/* 교직원공제회 분할급여 변동금리 빠른 전환 바 (7번 배우자 탭과 동기화) */}
+        <div className="bg-blue-50/50 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-blue-900">
+            교직원공제회 분할급여 변동금리 (7번 탭 동기화):{' '}
+            <span className="text-blue-700 tabular-nums">
+              연 {spouseKtcRatePct.toFixed(2)}%
+            </span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            {[4.0, 4.5, 5.0, 5.5].map((rate) => (
+              <button
+                key={rate}
+                type="button"
+                onClick={() => setSpouseKtcRatePct(rate)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer tabular-nums ${
+                  Math.abs(spouseKtcRatePct - rate) < 0.01
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-blue-50'
+                }`}
+              >
+                {rate.toFixed(1)}%
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1846,25 +1885,25 @@ export default function TotalPensionTab({
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">
                     배우자 황금기
                     <span className="block text-[10px] font-normal text-slate-400">
-                      만 62세 ~ 분할종료
+                      만 62세 – 분할종료
                     </span>
                   </th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">
                     부부 합산 (황금기)
                     <span className="block text-[10px] font-normal text-slate-400">
-                      만 65세 ~ 분할종료
+                      만 65세 – 분할종료
                     </span>
                   </th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">
                     배우자 초고령기
                     <span className="block text-[10px] font-normal text-slate-400">
-                      분할종료 후 ~ 종신
+                      분할종료 후 – 종신
                     </span>
                   </th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">
                     부부 합산 (초고령기)
                     <span className="block text-[10px] font-normal text-slate-400">
-                      분할종료 후 ~ 종신
+                      분할종료 후 – 종신
                     </span>
                   </th>
                 </tr>
@@ -2063,7 +2102,7 @@ export default function TotalPensionTab({
         </div>
       </div>
 
-      {/* 5. 부부 통합 생애 현금흐름 타임라인 차트 (2029~2089) */}
+      {/* 5. 부부 통합 생애 현금흐름 타임라인 차트 (2029–2089) */}
       <CoupleCashflowChart
         npsMonthlyReal={pensionSim.npsMonthlyReal}
         npsDelayYears={npsDelayYears}

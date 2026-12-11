@@ -9,8 +9,9 @@ export const KTC_BASE_UNITS = 2100;
 export const KTC_MAX_UNITS = 2500;
 export const KTC_BASE_PRINCIPAL_OCT2026 = 112200000;
 export const KTC_BASE_BALANCE_OCT2026 = 153522680;
+export const KTC_DEFAULT_INSTALLMENT_RATE_PCT = 5.0;
 
-const KTC_ANNUAL_RATE = 0.05;
+const KTC_ACCUM_ANNUAL_RATE = 0.05;
 const KTC_INSTALLMENT_MONTHS = 360;
 
 export interface SpouseScenarioMeta {
@@ -106,6 +107,20 @@ export const SPOUSE_SCENARIOS: readonly SpouseScenarioMeta[] = [
   },
 ] as const;
 
+export interface KtcInstallmentYearRow {
+  yearIndex: number; // 1 ~ 30년 차
+  periodLabel: string; // 예: '2033.06–2034.05'
+  startBalanceKrw: number; // 연초 잔여 원금
+  annualGrossKrw: number; // 연간 세전 지급액
+  annualPrincipalKrw: number; // 연간 원금 상환분 (비과세)
+  annualInterestKrw: number; // 연간 이자 발생분 (저율 분리과세)
+  annualTaxKrw: number; // 연간 예상 세금
+  annualNetKrw: number; // 연간 세후 실수령액
+  avgMonthlyTaxKrw: number; // 해당 연차 월평균 세금
+  avgMonthlyNetKrw: number; // 해당 연차 월평균 세후 실수령액
+  endBalanceKrw: number; // 연말 잔여 원금 (중도해지 시 원금 잔액)
+}
+
 export interface KtcProjectionResult {
   totalPrincipalKrw: number;
   grossInterestKrw: number;
@@ -115,17 +130,22 @@ export interface KtcProjectionResult {
   netLumpSumKrw: number;
   convertedPrincipalKrw: number; // 100만 원 단위 전환 원금
   leftoverCashKrw: number; // 100만 원 미만 끝수 일시금
+  installmentRatePct: number; // 적용된 분할급여 연복리 금리(%)
   installmentMonthlyGrossKrw: number;
   installmentMonthlyTaxKrw: number;
-  installmentMonthlyNetKrw: number;
+  installmentMonthlyNetKrw: number; // 30년 월평균 세후 실수령액
+  firstYearMonthlyNetKrw: number; // 1년 차 실제 세후 월 실수령액
+  lastYearMonthlyNetKrw: number; // 30년 차 실제 세후 월 실수령액
   installment30yrTotalNetKrw: number;
   installment30yrExtraNetInterestKrw: number;
   multipleOnPrincipal: number;
   finalUnitsAtRetire: number;
+  yearlySchedule: KtcInstallmentYearRow[]; // 1–30년 차 연도별 원금·이자·잔여원금 스케줄
 }
 
 export interface SpouseScenarioSimulation {
   meta: SpouseScenarioMeta;
+  ktcInstallmentRatePct: number;
   ktcKeep2100: KtcProjectionResult;
   ktcActualSchedule: KtcProjectionResult;
   ktcFull2500: KtcProjectionResult;
@@ -217,22 +237,124 @@ function calculateKtcExcessReturnTax(
   return { taxKrw: totalTax, effectiveTaxRatePct };
 }
 
+// 1–360회차 실제 원리금 균등 상환 루프 → 1–30년 차 연도별 원금·이자·세금·잔여원금 스케줄 산출
+function buildKtcYearlyAmortizationSchedule(params: {
+  convertedPrincipalKrw: number;
+  installmentMonthlyRate: number;
+  exactMonthlyGross: number;
+  effectiveTaxRatePct: number;
+  installmentStartYm?: string;
+}): {
+  yearlySchedule: KtcInstallmentYearRow[];
+  firstYearMonthlyNetKrw: number;
+  lastYearMonthlyNetKrw: number;
+} {
+  const {
+    convertedPrincipalKrw,
+    installmentMonthlyRate,
+    exactMonthlyGross,
+    effectiveTaxRatePct,
+    installmentStartYm,
+  } = params;
+
+  const taxRatio = Math.max(0, effectiveTaxRatePct) / 100;
+  const totalYears = KTC_INSTALLMENT_MONTHS / 12;
+  const yearlySchedule: KtcInstallmentYearRow[] = [];
+
+  let remBalance = Math.max(0, convertedPrincipalKrw);
+
+  for (let yr = 1; yr <= totalYears; yr += 1) {
+    const startBalanceKrw = Math.round(remBalance);
+    let annualGross = 0;
+    let annualPrincipal = 0;
+    let annualInterest = 0;
+    let annualTax = 0;
+    let annualNet = 0;
+
+    for (let m = 1; m <= 12; m += 1) {
+      const monthIdx = (yr - 1) * 12 + m;
+      const monthInterest = remBalance * installmentMonthlyRate;
+
+      let monthPrincipal = 0;
+      let monthGross = 0;
+      if (monthIdx === KTC_INSTALLMENT_MONTHS) {
+        monthPrincipal = remBalance;
+        monthGross = monthPrincipal + monthInterest;
+      } else {
+        monthPrincipal = Math.min(
+          remBalance,
+          Math.max(0, exactMonthlyGross - monthInterest)
+        );
+        monthGross = monthPrincipal + monthInterest;
+      }
+
+      remBalance = Math.max(0, remBalance - monthPrincipal);
+      const monthTax = monthInterest * taxRatio;
+      const monthNet = Math.max(0, monthGross - monthTax);
+
+      annualGross += monthGross;
+      annualPrincipal += monthPrincipal;
+      annualInterest += monthInterest;
+      annualTax += monthTax;
+      annualNet += monthNet;
+    }
+
+    const periodLabel = installmentStartYm
+      ? `${formatYmDot(
+          addMonthsToYm(installmentStartYm, (yr - 1) * 12)
+        )}–${formatYmDot(addMonthsToYm(installmentStartYm, yr * 12 - 1))}`
+      : `${yr}년 차`;
+
+    yearlySchedule.push({
+      yearIndex: yr,
+      periodLabel,
+      startBalanceKrw,
+      annualGrossKrw: Math.round(annualGross),
+      annualPrincipalKrw: Math.round(annualPrincipal),
+      annualInterestKrw: Math.round(annualInterest),
+      annualTaxKrw: Math.round(annualTax),
+      annualNetKrw: Math.round(annualNet),
+      avgMonthlyTaxKrw: Math.round(annualTax / 12 / 10) * 10,
+      avgMonthlyNetKrw: Math.round(annualNet / 12 / 10) * 10,
+      endBalanceKrw: yr === totalYears ? 0 : Math.round(remBalance),
+    });
+  }
+
+  const firstYearMonthlyNetKrw = yearlySchedule[0]?.avgMonthlyNetKrw || 0;
+  const lastYearMonthlyNetKrw =
+    yearlySchedule[yearlySchedule.length - 1]?.avgMonthlyNetKrw || 0;
+
+  return {
+    yearlySchedule,
+    firstYearMonthlyNetKrw,
+    lastYearMonthlyNetKrw,
+  };
+}
+
 // 월별 구좌 스케줄을 적용한 교직원공제회 장기저축급여 · 30년 분할급여 정밀 계산
 export function projectKtcBySchedule(params: {
   retireYm: string;
   ktcTotalMonths: number;
   unitChanges: readonly SpouseUnitChangeRow[];
   overrideFixedUnitsFromDec2026?: number;
+  ktcInstallmentRatePct?: number;
+  installmentStartYm?: string;
 }): KtcProjectionResult {
-  const { retireYm, ktcTotalMonths, unitChanges, overrideFixedUnitsFromDec2026 } =
-    params;
+  const {
+    retireYm,
+    ktcTotalMonths,
+    unitChanges,
+    overrideFixedUnitsFromDec2026,
+    ktcInstallmentRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
+    installmentStartYm,
+  } = params;
 
   const sortedChanges = [...unitChanges].sort((a, b) =>
     a.effective_ym.localeCompare(b.effective_ym)
   );
 
-  // 연복리 5.00%의 월 실효 이자율
-  const monthlyRate = Math.pow(1 + KTC_ANNUAL_RATE, 1 / 12) - 1;
+  // 적립기: 연복리 5.00%의 월 실효 이자율
+  const accumMonthlyRate = Math.pow(1 + KTC_ACCUM_ANNUAL_RATE, 1 / 12) - 1;
 
   let principal = KTC_BASE_PRINCIPAL_OCT2026;
   let balance = KTC_BASE_BALANCE_OCT2026;
@@ -258,7 +380,7 @@ export function projectKtcBySchedule(params: {
 
     const monthlyDeposit = activeUnits * KTC_UNIT_PRICE_KRW;
     principal += monthlyDeposit;
-    balance = balance * (1 + monthlyRate) + monthlyDeposit;
+    balance = balance * (1 + accumMonthlyRate) + monthlyDeposit;
 
     cursorYm = addMonthsToYm(cursorYm, 1);
     safetyGuard += 1;
@@ -276,13 +398,26 @@ export function projectKtcBySchedule(params: {
   const convertedPrincipalKrw = Math.floor(netLumpSumKrw / 1000000) * 1000000;
   const leftoverCashKrw = netLumpSumKrw - convertedPrincipalKrw;
 
-  // 30년(360회) 원리금균등 분할급여 월 지급액 (세전)
-  const pow360 = Math.pow(1 + monthlyRate, KTC_INSTALLMENT_MONTHS);
-  const annuityFactor = (monthlyRate * pow360) / (pow360 - 1);
-  const installmentMonthlyGrossKrw =
-    Math.round((convertedPrincipalKrw * annuityFactor) / 10) * 10;
+  // 수령기(분할급여): 선택 변동금리(기본 연 5.00%) 적용 30년(360회) 원리금균등 분할급여
+  const safeInstallmentRatePct = Math.max(0, ktcInstallmentRatePct);
+  const installmentAnnualRate = safeInstallmentRatePct / 100;
+  const installmentMonthlyRate =
+    installmentAnnualRate > 0
+      ? Math.pow(1 + installmentAnnualRate, 1 / 12) - 1
+      : 0;
 
-  // 월 지급액 중 이자분에 퇴직 시 확정 저율 분리과세율 동결 적용
+  let exactMonthlyGross = 0;
+  if (installmentMonthlyRate > 0) {
+    const pow360 = Math.pow(1 + installmentMonthlyRate, KTC_INSTALLMENT_MONTHS);
+    const annuityFactor = (installmentMonthlyRate * pow360) / (pow360 - 1);
+    exactMonthlyGross = convertedPrincipalKrw * annuityFactor;
+  } else {
+    exactMonthlyGross = convertedPrincipalKrw / KTC_INSTALLMENT_MONTHS;
+  }
+
+  const installmentMonthlyGrossKrw = Math.round(exactMonthlyGross / 10) * 10;
+
+  // 월평균 이자분에 퇴직 시 확정 저율 분리과세율 동결 적용 (30년 총세금과 수학적으로 일치)
   const monthlyPrincipalPart = convertedPrincipalKrw / KTC_INSTALLMENT_MONTHS;
   const monthlyInterestPart = Math.max(
     0,
@@ -304,6 +439,16 @@ export function projectKtcBySchedule(params: {
   const multipleOnPrincipal =
     principal > 0 ? installment30yrTotalNetKrw / principal : 0;
 
+  // 1–30년 차 연도별 원금·이자·세금·잔여원금 스케줄 산출
+  const { yearlySchedule, firstYearMonthlyNetKrw, lastYearMonthlyNetKrw } =
+    buildKtcYearlyAmortizationSchedule({
+      convertedPrincipalKrw,
+      installmentMonthlyRate,
+      exactMonthlyGross,
+      effectiveTaxRatePct,
+      installmentStartYm,
+    });
+
   return {
     totalPrincipalKrw: principal,
     grossInterestKrw,
@@ -313,13 +458,17 @@ export function projectKtcBySchedule(params: {
     netLumpSumKrw,
     convertedPrincipalKrw,
     leftoverCashKrw,
+    installmentRatePct: safeInstallmentRatePct,
     installmentMonthlyGrossKrw,
     installmentMonthlyTaxKrw,
     installmentMonthlyNetKrw,
+    firstYearMonthlyNetKrw,
+    lastYearMonthlyNetKrw,
     installment30yrTotalNetKrw,
     installment30yrExtraNetInterestKrw,
     multipleOnPrincipal,
     finalUnitsAtRetire: activeUnits,
+    yearlySchedule,
   };
 }
 
@@ -349,6 +498,7 @@ export function simulateSpouseScenario(params: {
   reinvestReturnPct: number;
   drawRatePct?: number;
   tpsTaxMode: PrivatePensionTaxMode;
+  ktcInstallmentRatePct?: number;
 }): SpouseScenarioSimulation {
   const {
     meta,
@@ -357,6 +507,7 @@ export function simulateSpouseScenario(params: {
     reinvestReturnPct,
     drawRatePct = 5.0,
     tpsTaxMode,
+    ktcInstallmentRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
   } = params;
 
   const ktcKeep2100 = projectKtcBySchedule({
@@ -364,12 +515,16 @@ export function simulateSpouseScenario(params: {
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges: [],
     overrideFixedUnitsFromDec2026: KTC_BASE_UNITS,
+    ktcInstallmentRatePct,
+    installmentStartYm: meta.installmentStartYm,
   });
 
   const ktcActualSchedule = projectKtcBySchedule({
     retireYm: meta.retireYm,
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges,
+    ktcInstallmentRatePct,
+    installmentStartYm: meta.installmentStartYm,
   });
 
   const ktcFull2500 = projectKtcBySchedule({
@@ -377,6 +532,8 @@ export function simulateSpouseScenario(params: {
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges: [],
     overrideFixedUnitsFromDec2026: KTC_MAX_UNITS,
+    ktcInstallmentRatePct,
+    installmentStartYm: meta.installmentStartYm,
   });
 
   const tpsMonthlyNetKrw =
@@ -443,7 +600,7 @@ export function simulateSpouseScenario(params: {
     tpsMonthlyNetKrw + ktcMonthlyNet + selectedReinvestMonthlyDraw;
   const phase3MonthlyNetKrw = tpsMonthlyNetKrw + selectedReinvestMonthlyDraw;
 
-  // 100세(만 62~100세 = 38년 = 456개월) · 110세(만 62~110세 = 48년 = 576개월) 생애 누적 자산가치
+  // 100세(만 62–100세 = 38년 = 456개월) · 110세(만 62–110세 = 48년 = 576개월) 생애 누적 자산가치
   const tps100Real = tpsMonthlyNetKrw * 456;
   const tps110Real = tpsMonthlyNetKrw * 576;
   const tps100Nominal = calcInflationIndexedTpsCumulative(tpsMonthlyNetKrw, 38);
@@ -491,6 +648,7 @@ export function simulateSpouseScenario(params: {
 
   return {
     meta,
+    ktcInstallmentRatePct,
     ktcKeep2100,
     ktcActualSchedule,
     ktcFull2500,

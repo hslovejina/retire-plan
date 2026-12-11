@@ -17,6 +17,9 @@ import {
   ArrowUpRight,
   Clock,
   Download,
+  Percent,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { SpouseUnitChangeRow } from '@/types/pension';
 import {
@@ -29,6 +32,7 @@ import {
   KTC_UNIT_PRICE_KRW,
   KTC_BASE_BALANCE_OCT2026,
   KTC_BASE_PRINCIPAL_OCT2026,
+  KTC_DEFAULT_INSTALLMENT_RATE_PCT,
   formatYmDot,
   simulateSpouseScenario,
 } from '@/lib/spousePensionUtils';
@@ -46,6 +50,9 @@ import LedgerFilterBar from '@/components/common/LedgerFilterBar';
 interface SpousePensionTabProps {
   spouseUnitChanges: SpouseUnitChangeRow[];
 }
+
+const KEY_SCHEDULE_YEARS = new Set([1, 5, 10, 15, 20, 25, 30]);
+const KTC_RATE_PRESETS = [4.0, 4.5, 5.0, 5.5] as const;
 
 const getSpouseRowYear = (row: SpouseUnitChangeRow) =>
   row.effective_ym.slice(0, 4);
@@ -99,6 +106,12 @@ export default function SpousePensionTab({
     'retire_sim_spouse_tps_tax',
     'progressive'
   );
+  const [ktcInstallmentRatePct, setKtcInstallmentRatePct] =
+    usePersistentState<number>(
+      'retire_sim_spouse_ktc_rate',
+      KTC_DEFAULT_INSTALLMENT_RATE_PCT
+    );
+  const [showFullSchedule, setShowFullSchedule] = useState<boolean>(false);
 
   const sortedChronological = useMemo(
     () =>
@@ -147,7 +160,7 @@ export default function SpousePensionTab({
     handleYearChange,
   } = useLedgerFilter(spouseUnitChanges, getSpouseRowYear);
 
-  // 3대 은퇴 시나리오 실시간 계산
+  // 3대 은퇴 시나리오 실시간 계산 (선택한 공제회 분할급여 변동금리 반영)
   const scenarioResults = useMemo(
     () =>
       SPOUSE_SCENARIOS.map((meta) =>
@@ -157,9 +170,16 @@ export default function SpousePensionTab({
           reinvestMode,
           reinvestReturnPct,
           tpsTaxMode,
+          ktcInstallmentRatePct,
         })
       ),
-    [spouseUnitChanges, reinvestMode, reinvestReturnPct, tpsTaxMode]
+    [
+      spouseUnitChanges,
+      reinvestMode,
+      reinvestReturnPct,
+      tpsTaxMode,
+      ktcInstallmentRatePct,
+    ]
   );
 
   const activeSim = useMemo(
@@ -168,6 +188,33 @@ export default function SpousePensionTab({
       scenarioResults[1],
     [scenarioResults, selectedScenarioKey]
   );
+
+  // 1–30년 차 원금·이자·잔여원금 스케줄 요약 및 펼침 처리
+  const displayedSchedule = useMemo(() => {
+    const all = activeSim.ktcActualSchedule.yearlySchedule;
+    return showFullSchedule
+      ? all
+      : all.filter((row) => KEY_SCHEDULE_YEARS.has(row.yearIndex));
+  }, [activeSim.ktcActualSchedule.yearlySchedule, showFullSchedule]);
+
+  const scheduleTotals = useMemo(() => {
+    const all = activeSim.ktcActualSchedule.yearlySchedule;
+    return all.reduce(
+      (acc, r) => ({
+        gross: acc.gross + r.annualGrossKrw,
+        principal: acc.principal + r.annualPrincipalKrw,
+        interest: acc.interest + r.annualInterestKrw,
+        tax: acc.tax + r.annualTaxKrw,
+        net: acc.net + r.annualNetKrw,
+      }),
+      { gross: 0, principal: 0, interest: 0, tax: 0, net: 0 }
+    );
+  }, [activeSim.ktcActualSchedule.yearlySchedule]);
+
+  const year10RemainKrw =
+    activeSim.ktcActualSchedule.yearlySchedule[9]?.endBalanceKrw || 0;
+  const year15RemainKrw =
+    activeSim.ktcActualSchedule.yearlySchedule[14]?.endBalanceKrw || 0;
 
   // 입력 폼 실시간 환산
   const formBaseUnits = useMemo(() => {
@@ -193,6 +240,7 @@ export default function SpousePensionTab({
     setReinvestMode('modeB2');
     setReinvestReturnPct(6.0);
     setTpsTaxMode('progressive');
+    setKtcInstallmentRatePct(KTC_DEFAULT_INSTALLMENT_RATE_PCT);
     showToast('배우자 연금 시뮬레이터 설정을 기본값으로 복원했습니다.', 'info');
   };
 
@@ -318,7 +366,7 @@ export default function SpousePensionTab({
           </h2>
           <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
             2026년 10월 확정 적립금({KTC_BASE_BALANCE_OCT2026.toLocaleString()}원 · 원금{' '}
-            {KTC_BASE_PRINCIPAL_OCT2026.toLocaleString()}원)과 사학연금 298개월 재직 데이터를 바탕으로, 매월 입력하는 구좌 증설 실적에 따른 은퇴시점별·수령구간별 월 연금과 종료 나이를 자동 산출합니다.
+            {KTC_BASE_PRINCIPAL_OCT2026.toLocaleString()}원)과 사학연금 298개월 재직 데이터를 바탕으로, 매월 입력하는 구좌 증설 실적 및 공제회 변동금리에 따른 월 연금과 30년 상환 스케줄을 자동 산출합니다.
           </p>
         </div>
 
@@ -341,20 +389,20 @@ export default function SpousePensionTab({
 
           <div className="bg-blue-50/70 border border-blue-200/80 rounded-xl p-4">
             <div className="text-xs font-medium text-blue-700">
-              ② {activeSim.meta.badge} 분할급여 월 실수령
+              ② {activeSim.meta.badge} 분할급여 월 실수령 (연 {ktcInstallmentRatePct.toFixed(2)}%)
             </div>
             <div className="text-lg font-bold text-blue-900 mt-1 tabular-nums">
               월 {activeSim.ktcActualSchedule.installmentMonthlyNetKrw.toLocaleString()}원
             </div>
             <div className="text-[11px] text-blue-800/80 font-semibold mt-1 tabular-nums">
-              30년 지급 · 종료 {formatYmDot(activeSim.meta.installmentEndYm)} (
-              {activeSim.meta.installmentEndAgeLabel})
+              1년차 {activeSim.ktcActualSchedule.firstYearMonthlyNetKrw.toLocaleString()} → 30년차{' '}
+              {activeSim.ktcActualSchedule.lastYearMonthlyNetKrw.toLocaleString()}원
             </div>
           </div>
 
           <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-4">
             <div className="text-xs font-medium text-emerald-700">
-              ③ 만 62세~ 황금기 월 합산 연금
+              ③ 만 62세– 황금기 월 합산 연금
             </div>
             <div className="text-lg font-bold text-emerald-900 mt-1 tabular-nums">
               월 {activeSim.phase2MonthlyNetKrw.toLocaleString()}원
@@ -370,7 +418,7 @@ export default function SpousePensionTab({
 
           <div className="bg-rose-50/70 border border-rose-200/80 rounded-xl p-4">
             <div className="text-xs font-medium text-rose-700">
-              ④ 분할 종료 후~ 종신 월 연금
+              ④ 분할 종료 후– 종신 월 연금
             </div>
             <div className="text-lg font-bold text-rose-900 mt-1 tabular-nums">
               월 {activeSim.phase3MonthlyNetKrw.toLocaleString()}원
@@ -429,11 +477,12 @@ export default function SpousePensionTab({
             <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
               <SlidersHorizontal className="w-4 h-4" />
               <span>
-                은퇴시점별 월 연금 · 수령종료 나이 통합 비교 (클릭하여 상세 구간 전환)
+                은퇴시점별 월 연금 · 수령종료 나이 통합 비교 (1번 총연금 탭과 실시간 동기화)
               </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
-              3대 은퇴 시나리오 비교 (현재 입력된 {currentAppliedUnits.toLocaleString()}구좌 증설 스케줄 실시간 반영)
+              3대 은퇴 시나리오 비교 ({currentAppliedUnits.toLocaleString()}구좌 · 분할급여 연{' '}
+              {ktcInstallmentRatePct.toFixed(2)}% 적용)
             </h3>
           </div>
 
@@ -448,82 +497,138 @@ export default function SpousePensionTab({
         </div>
 
         {/* 시뮬레이터 컨트롤 바 */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              상세 분석 은퇴 시점
-            </label>
-            <select
-              value={selectedScenarioKey}
-              onChange={(e) =>
-                setSelectedScenarioKey(e.target.value as SpouseScenarioKey)
-              }
-              className="w-full h-9 px-2.5 rounded-lg bg-white border-2 border-blue-300 text-xs font-bold text-blue-900"
-            >
-              {SPOUSE_SCENARIOS.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.badge} · {s.label} ({s.retireAgeLabel})
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                상세 분석 은퇴 시점
+              </label>
+              <select
+                value={selectedScenarioKey}
+                onChange={(e) =>
+                  setSelectedScenarioKey(e.target.value as SpouseScenarioKey)
+                }
+                className="w-full h-9 px-2.5 rounded-lg bg-white border-2 border-blue-300 text-xs font-bold text-blue-900"
+              >
+                {SPOUSE_SCENARIOS.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.badge} · {s.label} ({s.retireAgeLabel})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                공백기 운용 방식 (만 62세 전)
+              </label>
+              <select
+                value={reinvestMode}
+                onChange={(e) => setReinvestMode(e.target.value as ReinvestMode)}
+                className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              >
+                <option value="modeA">모드 A · 분할급여 즉시 생활비 소비</option>
+                <option value="modeB1">모드 B-1 · 분할급여 단독 절세 재투자</option>
+                <option value="modeB2">
+                  모드 B-2 · 분할+퇴직수당 통합 재투자 (권장)
                 </option>
-              ))}
-            </select>
-          </div>
+              </select>
+            </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              공백기 운용 방식 (만 62세 전)
-            </label>
-            <select
-              value={reinvestMode}
-              onChange={(e) => setReinvestMode(e.target.value as ReinvestMode)}
-              className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
-            >
-              <option value="modeA">모드 A · 분할급여 즉시 생활비 소비</option>
-              <option value="modeB1">모드 B-1 · 분할급여 단독 절세 재투자</option>
-              <option value="modeB2">
-                모드 B-2 · 분할+퇴직수당 통합 재투자 (권장)
-              </option>
-            </select>
-          </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                공백기 재투자 수익률:{' '}
+                <span className="text-emerald-700">
+                  연 {reinvestReturnPct.toFixed(1)}%
+                </span>
+              </label>
+              <div className="flex items-center gap-1.5 mt-1">
+                {[5.0, 6.0, 7.5].map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => setReinvestReturnPct(rate)}
+                    className={`flex-1 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      reinvestReturnPct === rate
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {rate.toFixed(1)}%
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              공백기 재투자 수익률:{' '}
-              <span className="text-emerald-700">
-                연 {reinvestReturnPct.toFixed(1)}%
-              </span>
-            </label>
-            <div className="flex items-center gap-1.5 mt-1">
-              {[5.0, 6.0, 7.5].map((rate) => (
-                <button
-                  key={rate}
-                  type="button"
-                  onClick={() => setReinvestReturnPct(rate)}
-                  className={`flex-1 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                    reinvestReturnPct === rate
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                  }`}
-                >
-                  {rate.toFixed(1)}%
-                </button>
-              ))}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                사학연금 원천징수 세율 기준
+              </label>
+              <select
+                value={tpsTaxMode}
+                onChange={(e) =>
+                  setTpsTaxMode(e.target.value as PrivatePensionTaxMode)
+                }
+                className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              >
+                <option value="progressive">누진 간이세액표 (6.23–7.98% · 보수적)</option>
+                <option value="flat524">현행 단일세율 유지 (5.24%)</option>
+              </select>
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              사학연금 원천징수 세율 기준
-            </label>
-            <select
-              value={tpsTaxMode}
-              onChange={(e) =>
-                setTpsTaxMode(e.target.value as PrivatePensionTaxMode)
-              }
-              className="w-full h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800"
-            >
-              <option value="progressive">누진 간이세액표 (6.23~7.98% · 보수적)</option>
-              <option value="flat524">현행 단일세율 유지 (5.24%)</option>
-            </select>
+          {/* 공제회 분할급여 변동금리 슬라이더 & 프리셋 */}
+          <div className="pt-3.5 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+            <div className="lg:col-span-4">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-blue-800">
+                <Percent className="w-3.5 h-3.5 text-blue-600" />
+                <span>공제회 분할급여 변동금리 스트레스 테스트</span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                적립기(연 5.00%)는 유지하고 수령기 30년 분할급여율만 조정합니다.
+              </p>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1">
+                <span>적용 분할급여율 (연 3.50% – 6.00%)</span>
+                <span className="text-blue-700 tabular-nums">
+                  연 {ktcInstallmentRatePct.toFixed(2)}%
+                  {Math.abs(ktcInstallmentRatePct - 5.0) < 0.01 ? ' (현행)' : ''}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={3.5}
+                max={6.0}
+                step={0.1}
+                value={ktcInstallmentRatePct}
+                onChange={(e) =>
+                  setKtcInstallmentRatePct(Number(e.target.value))
+                }
+                className="w-full accent-blue-600 cursor-pointer"
+              />
+            </div>
+
+            <div className="lg:col-span-3 flex items-center gap-1.5">
+              {KTC_RATE_PRESETS.map((rate) => {
+                const active = Math.abs(ktcInstallmentRatePct - rate) < 0.01;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => setKtcInstallmentRatePct(rate)}
+                    className={`flex-1 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer tabular-nums ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-blue-50'
+                    }`}
+                  >
+                    {rate.toFixed(1)}%
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -536,11 +641,11 @@ export default function SpousePensionTab({
                 <th className="py-3 px-3.5 text-right whitespace-nowrap">
                   공제회 30년 분할급여
                   <span className="block text-[10px] font-normal text-slate-400">
-                    월 세후 · 수령종료 나이
+                    연 {ktcInstallmentRatePct.toFixed(2)}% · 수령종료 나이
                   </span>
                 </th>
                 <th className="py-3 px-3.5 text-right whitespace-nowrap">
-                  사학연금 (2041.08~)
+                  사학연금 (2041.08–)
                   <span className="block text-[10px] font-normal text-slate-400">
                     만 62세 개시 · 종신
                   </span>
@@ -548,13 +653,13 @@ export default function SpousePensionTab({
                 <th className="py-3 px-3.5 text-right whitespace-nowrap">
                   제2구간 (황금기)
                   <span className="block text-[10px] font-normal text-slate-400">
-                    만 62세 ~ 분할종료
+                    만 62세 – 분할종료
                   </span>
                 </th>
                 <th className="py-3 px-3.5 text-right whitespace-nowrap">
                   제3구간 (초고령기)
                   <span className="block text-[10px] font-normal text-slate-400">
-                    분할종료 후 ~ 종신
+                    분할종료 후 – 종신
                   </span>
                 </th>
                 <th className="py-3 px-3.5 text-right whitespace-nowrap">
@@ -621,7 +726,7 @@ export default function SpousePensionTab({
                         월 {sim.phase2MonthlyNetKrw.toLocaleString()}원
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        만 62세 ~ {sim.meta.installmentEndAgeLabel} (
+                        만 62세 – {sim.meta.installmentEndAgeLabel} (
                         {sim.meta.phase2Months}개월)
                       </div>
                     </td>
@@ -631,7 +736,7 @@ export default function SpousePensionTab({
                         월 {sim.phase3MonthlyNetKrw.toLocaleString()}원
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {sim.meta.installmentEndAgeLabel} ~ 종신
+                        {sim.meta.installmentEndAgeLabel} – 종신
                       </div>
                     </td>
 
@@ -676,7 +781,7 @@ export default function SpousePensionTab({
             <div className="text-xs font-bold text-blue-800 flex items-center justify-between">
               <span>① 교직원공제회 30년 분할급여</span>
               <span className="px-2 py-0.5 rounded-full bg-white text-blue-700 border border-blue-200 text-[10px]">
-                360회 유한지급
+                연 {ktcInstallmentRatePct.toFixed(2)}% · 360회
               </span>
             </div>
             <div className="text-base font-bold text-blue-950 tabular-nums">
@@ -747,7 +852,7 @@ export default function SpousePensionTab({
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
               <tr>
                 <th className="py-3 px-4 whitespace-nowrap">수령 구간</th>
-                <th className="py-3 px-4 whitespace-nowrap">수령 기간 (개시 ~ 종료)</th>
+                <th className="py-3 px-4 whitespace-nowrap">수령 기간 (개시 – 종료)</th>
                 <th className="py-3 px-4 whitespace-nowrap">수령 연령 (종료 나이)</th>
                 <th className="py-3 px-4 whitespace-nowrap">연금 구성 내역</th>
                 <th className="py-3 px-4 text-right whitespace-nowrap">월 세후 실수령액</th>
@@ -762,10 +867,10 @@ export default function SpousePensionTab({
                   </span>
                 </td>
                 <td className="py-3.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                  {formatYmDot(activeSim.meta.installmentStartYm)} ~ 2041.07
+                  {formatYmDot(activeSim.meta.installmentStartYm)} – 2041.07
                 </td>
                 <td className="py-3.5 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                  {activeSim.meta.retireAgeLabel} ~{' '}
+                  {activeSim.meta.retireAgeLabel} –{' '}
                   <strong className="text-blue-700">만 61세 11개월</strong>
                 </td>
                 <td className="py-3.5 px-4 text-xs text-slate-600">
@@ -804,10 +909,10 @@ export default function SpousePensionTab({
                   </span>
                 </td>
                 <td className="py-3.5 px-4 font-mono text-xs font-bold text-emerald-900 whitespace-nowrap">
-                  2041.08 ~ {formatYmDot(activeSim.meta.installmentEndYm)}
+                  2041.08 – {formatYmDot(activeSim.meta.installmentEndYm)}
                 </td>
                 <td className="py-3.5 px-4 font-semibold text-emerald-900 whitespace-nowrap">
-                  만 62세 ~{' '}
+                  만 62세 –{' '}
                   <strong className="text-rose-700">
                     {activeSim.meta.installmentEndAgeLabel} (분할종료)
                   </strong>
@@ -833,10 +938,10 @@ export default function SpousePensionTab({
                   </span>
                 </td>
                 <td className="py-3.5 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                  분할만기 익월 ~ 종신 (2079·2089+)
+                  분할만기 익월 – 종신 (2079·2089+)
                 </td>
                 <td className="py-3.5 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                  {activeSim.meta.installmentEndAgeLabel} ~{' '}
+                  {activeSim.meta.installmentEndAgeLabel} –{' '}
                   <strong className="text-emerald-700">종신 (100·110세+)</strong>
                 </td>
                 <td className="py-3.5 px-4 text-xs text-slate-600 tabular-nums">
@@ -894,6 +999,204 @@ export default function SpousePensionTab({
         </div>
       </div>
 
+      {/* 3-2. 교직원공제회 분할급여 1–30년 차 연도별 원금 · 이자 · 세금 · 잔여원금 스케줄표 */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-5 md:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-indigo-700">
+              <Percent className="w-4 h-4" />
+              <span>
+                교직원공제회 30년 분할급여 연도별 원금 · 이자 · 세금 · 잔여원금 스케줄 (1–360회차 정밀 상환)
+              </span>
+            </div>
+            <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
+              {activeSim.meta.badge} · 전환원금{' '}
+              {activeSim.ktcActualSchedule.convertedPrincipalKrw.toLocaleString()}원 · 연{' '}
+              {ktcInstallmentRatePct.toFixed(2)}% 원리금균등 상환표
+            </h3>
+            <p className="text-xs text-slate-500 mt-1">
+              초반에는 이자·세금 비중이 높아 실수령액이 소폭 낮고 후반으로 갈수록 올라가며, 연말 잔여원금은 중도해약 시 돌려받는 원금 기준액입니다.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowFullSchedule((prev) => !prev)}
+            className="self-start md:self-auto px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+          >
+            {showFullSchedule ? (
+              <>
+                <ChevronUp className="w-4 h-4" />
+                <span>핵심 7개 구간만 보기</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-4 h-4" />
+                <span>전체 30년(1–30년 차) 펼치기</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* 상환 스케줄 핵심 요약 4칸 */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-3.5">
+            <div className="text-[11px] font-bold text-blue-800">
+              실제 세후 월 수령액 변화
+            </div>
+            <div className="text-sm font-bold text-blue-950 mt-1 tabular-nums">
+              1년차 {activeSim.ktcActualSchedule.firstYearMonthlyNetKrw.toLocaleString()}원 → 30년차{' '}
+              {activeSim.ktcActualSchedule.lastYearMonthlyNetKrw.toLocaleString()}원
+            </div>
+            <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
+              30년 월평균{' '}
+              {activeSim.ktcActualSchedule.installmentMonthlyNetKrw.toLocaleString()}원
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="text-[11px] font-bold text-slate-600">
+              10년 차 말 잔여 원금 (중도해지 기준)
+            </div>
+            <div className="text-base font-bold text-slate-900 mt-1 tabular-nums">
+              {year10RemainKrw.toLocaleString()}원
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              전환원금 대비{' '}
+              {activeSim.ktcActualSchedule.convertedPrincipalKrw > 0
+                ? (
+                    (year10RemainKrw /
+                      activeSim.ktcActualSchedule.convertedPrincipalKrw) *
+                    100
+                  ).toFixed(1)
+                : '0.0'}
+              % 잔존
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="text-[11px] font-bold text-slate-600">
+              15년 차 말 잔여 원금 (절반 시점)
+            </div>
+            <div className="text-base font-bold text-slate-900 mt-1 tabular-nums">
+              {year15RemainKrw.toLocaleString()}원
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              전환원금 대비{' '}
+              {activeSim.ktcActualSchedule.convertedPrincipalKrw > 0
+                ? (
+                    (year15RemainKrw /
+                      activeSim.ktcActualSchedule.convertedPrincipalKrw) *
+                    100
+                  ).toFixed(1)
+                : '0.0'}
+              % 잔존
+            </div>
+          </div>
+
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5">
+            <div className="text-[11px] font-bold text-emerald-800">
+              30년 누적 추가 이자 · 총 세금
+            </div>
+            <div className="text-base font-bold text-emerald-950 mt-1 tabular-nums">
+              +{formatEokMan(scheduleTotals.interest)}
+            </div>
+            <div className="text-[11px] text-rose-700 font-semibold mt-0.5 tabular-nums">
+              30년 총 세금 {scheduleTotals.tax.toLocaleString()}원 (실효{' '}
+              {activeSim.ktcActualSchedule.effectiveTaxRatePct.toFixed(2)}%)
+            </div>
+          </div>
+        </div>
+
+        {/* 연도별 원금·이자·잔여원금 스케줄 테이블 */}
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold">
+              <tr>
+                <th className="py-2.5 px-3 whitespace-nowrap">연차 (기간)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  연초 잔여원금
+                </th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  연간 원금상환 (비과세)
+                </th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  연간 이자 (과세)
+                </th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  연간 세금
+                </th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  실제 월 실수령액
+                </th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                  연말 잔여원금
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/80 bg-white">
+              {displayedSchedule.map((row) => (
+                <tr
+                  key={row.yearIndex}
+                  className={
+                    row.yearIndex === 10 || row.yearIndex === 15
+                      ? 'bg-indigo-50/40 hover:bg-indigo-50/70'
+                      : 'hover:bg-slate-50'
+                  }
+                >
+                  <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                    {row.yearIndex}년 차
+                    <span className="block text-[10px] font-mono font-normal text-slate-500">
+                      {row.periodLabel}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                    {row.startBalanceKrw.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+                    {row.annualPrincipalKrw.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
+                    +{row.annualInterestKrw.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-medium text-rose-700 tabular-nums whitespace-nowrap">
+                    -{row.annualTaxKrw.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-bold text-blue-800 tabular-nums whitespace-nowrap">
+                    월 {row.avgMonthlyNetKrw.toLocaleString()}원
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-bold text-indigo-900 tabular-nums whitespace-nowrap">
+                    {row.endBalanceKrw.toLocaleString()}원
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
+              <tr>
+                <td colSpan={2} className="py-3 px-3 whitespace-nowrap">
+                  30년(360개월) 전체 합계
+                </td>
+                <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
+                  {scheduleTotals.principal.toLocaleString()}원
+                </td>
+                <td className="py-3 px-3 text-right text-emerald-800 tabular-nums whitespace-nowrap">
+                  +{scheduleTotals.interest.toLocaleString()}원
+                </td>
+                <td className="py-3 px-3 text-right text-rose-700 tabular-nums whitespace-nowrap">
+                  -{scheduleTotals.tax.toLocaleString()}원
+                </td>
+                <td className="py-3 px-3 text-right text-blue-900 tabular-nums whitespace-nowrap">
+                  총 {formatEokMan(scheduleTotals.net)}
+                </td>
+                <td className="py-3 px-3 text-right text-slate-500 tabular-nums whitespace-nowrap">
+                  0원 (만기)
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
       {/* 4. 구좌 증설에 따른 연금 변화 정밀 비교 + 구좌 증설 원장(DB 연동) */}
       <div className="bg-white border-2 border-rose-200 rounded-2xl p-5 md:p-6 shadow-xs space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
@@ -930,7 +1233,8 @@ export default function SpousePensionTab({
           <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
             <ArrowUpRight className="w-4 h-4 text-rose-600" />
             <span>
-              {activeSim.meta.badge} ({formatYmDot(activeSim.meta.retireYm)} 퇴직) 기준 구좌 증설에 따른 장기저축 · 30년 분할급여 변화
+              {activeSim.meta.badge} ({formatYmDot(activeSim.meta.retireYm)} 퇴직 · 분할 연{' '}
+              {ktcInstallmentRatePct.toFixed(2)}%) 기준 구좌 증설에 따른 장기저축 · 30년 분할급여 변화
             </span>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -1406,7 +1710,7 @@ export default function SpousePensionTab({
               <span>2. 사학연금 전액 연금 + 비과세 퇴직수당</span>
             </div>
             <p>
-              사학연금은 <strong>전액 퇴직연금(만 62세 개시)</strong>을 선택해야 일시불 퇴직수당(7,303만~9,201만 원)이 <strong>퇴직소득세 0원</strong>으로 비과세됩니다.
+              사학연금은 <strong>전액 퇴직연금(만 62세 개시)</strong>을 선택해야 일시불 퇴직수당(7,303만–9,201만 원)이 <strong>퇴직소득세 0원</strong>으로 비과세됩니다.
             </p>
           </div>
 
@@ -1416,7 +1720,7 @@ export default function SpousePensionTab({
               <span>3. 퇴직 후 90일 내 건보 피부양자 등재</span>
             </div>
             <p>
-              공제회 분할급여(1.9~2.85% 분리과세)와 ISA·연금저축 비과세 전환원금 인출액은 건보료 소득에서 제외되므로 공백기 동안 남편 피부양자로 등재해 건보료 0원을 유지합니다.
+              공제회 분할급여(1.9–2.85% 분리과세)와 ISA·연금저축 비과세 전환원금 인출액은 건보료 소득에서 제외되므로 공백기 동안 남편 피부양자로 등재해 건보료 0원을 유지합니다.
             </p>
           </div>
         </div>
