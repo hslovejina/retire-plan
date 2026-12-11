@@ -91,12 +91,13 @@ export default function SpousePensionTab({
   const { showToast, confirmDelete } = useUiFeedback();
   const unitFormRef = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
+  const policyTargetYear = Math.max(currentYear, 2044);
 
-  // DB 정책(KTC_SAVINGS_RATE)에서 교직원공제회 최신 연복리 급여율 자동 조회
+  // DB 정책(KTC_SAVINGS_RATE)에서 교직원공제회 최신 연복리 급여율 자동 조회 (미래 시행 확정분 포함)
   const dbKtcRatePct = getPolicyValue(
     policyRules,
     'KTC_SAVINGS_RATE',
-    currentYear,
+    policyTargetYear,
     KTC_DEFAULT_INSTALLMENT_RATE_PCT
   );
 

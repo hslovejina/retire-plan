@@ -141,7 +141,7 @@ export default function TotalPensionTab({
 
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
 
-  // DB 정책 연동 (국민연금 · 분리과세 한도 · 교직원공제회 급여율)
+  // DB 정책 연동 (국민연금 · 분리과세 한도 · 교직원공제회 급여율 - 미래 시행 확정분 포함)
   const activeRatePct = getPolicyValue(
     policyRules,
     'NPS_CONTRIBUTION_RATE',
@@ -169,7 +169,7 @@ export default function TotalPensionTab({
   const dbKtcRatePct = getPolicyValue(
     policyRules,
     'KTC_SAVINGS_RATE',
-    currentYear,
+    policyTargetYear,
     KTC_DEFAULT_INSTALLMENT_RATE_PCT
   );
 
