@@ -21,7 +21,8 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import { SpouseUnitChangeRow } from '@/types/pension';
+import { SpouseUnitChangeRow, PolicyRuleRow } from '@/types/pension';
+import { getPolicyValue } from '@/lib/policyUtils';
 import {
   SPOUSE_SCENARIOS,
   SpouseScenarioKey,
@@ -49,6 +50,7 @@ import LedgerFilterBar from '@/components/common/LedgerFilterBar';
 
 interface SpousePensionTabProps {
   spouseUnitChanges: SpouseUnitChangeRow[];
+  policyRules?: PolicyRuleRow[];
 }
 
 const KEY_SCHEDULE_YEARS = new Set([1, 5, 10, 15, 20, 25, 30]);
@@ -84,9 +86,19 @@ function getDefaultNextYm(changes: SpouseUnitChangeRow[]): string {
 
 export default function SpousePensionTab({
   spouseUnitChanges,
+  policyRules = [],
 }: SpousePensionTabProps) {
   const { showToast, confirmDelete } = useUiFeedback();
   const unitFormRef = useRef<HTMLDivElement>(null);
+  const currentYear = new Date().getFullYear();
+
+  // DB 정책(KTC_SAVINGS_RATE)에서 교직원공제회 최신 연복리 급여율 자동 조회
+  const dbKtcRatePct = getPolicyValue(
+    policyRules,
+    'KTC_SAVINGS_RATE',
+    currentYear,
+    KTC_DEFAULT_INSTALLMENT_RATE_PCT
+  );
 
   // 시뮬레이터 설정 (1번 총연금 탭과 동일 키 공유 · 영구 저장)
   const [selectedScenarioKey, setSelectedScenarioKey] =
@@ -106,12 +118,24 @@ export default function SpousePensionTab({
     'retire_sim_spouse_tps_tax',
     'progressive'
   );
-  const [ktcInstallmentRatePct, setKtcInstallmentRatePct] =
-    usePersistentState<number>(
-      'retire_sim_spouse_ktc_rate',
-      KTC_DEFAULT_INSTALLMENT_RATE_PCT
-    );
+  // null이면 DB 최신 금리(dbKtcRatePct) 자동 추종, 숫자면 스트레스 테스트용 수동 오버라이드
+  const [ktcRateOverride, setKtcRateOverride] = usePersistentState<
+    number | null
+  >('retire_sim_spouse_ktc_rate_override', null);
   const [showFullSchedule, setShowFullSchedule] = useState<boolean>(false);
+
+  const ktcInstallmentRatePct =
+    ktcRateOverride !== null ? ktcRateOverride : dbKtcRatePct;
+  const isCustomKtcRate =
+    ktcRateOverride !== null && Math.abs(ktcRateOverride - dbKtcRatePct) >= 0.01;
+
+  const handleChangeKtcRate = (nextRate: number) => {
+    if (Math.abs(nextRate - dbKtcRatePct) < 0.01) {
+      setKtcRateOverride(null);
+    } else {
+      setKtcRateOverride(nextRate);
+    }
+  };
 
   const sortedChronological = useMemo(
     () =>
@@ -160,7 +184,7 @@ export default function SpousePensionTab({
     handleYearChange,
   } = useLedgerFilter(spouseUnitChanges, getSpouseRowYear);
 
-  // 3대 은퇴 시나리오 실시간 계산 (선택한 공제회 분할급여 변동금리 반영)
+  // 3대 은퇴 시나리오 실시간 계산 (적립기=DB 최신 금리, 수령기=DB 최신 금리 또는 스트레스 테스트 금리)
   const scenarioResults = useMemo(
     () =>
       SPOUSE_SCENARIOS.map((meta) =>
@@ -170,6 +194,7 @@ export default function SpousePensionTab({
           reinvestMode,
           reinvestReturnPct,
           tpsTaxMode,
+          ktcAccumRatePct: dbKtcRatePct,
           ktcInstallmentRatePct,
         })
       ),
@@ -178,6 +203,7 @@ export default function SpousePensionTab({
       reinvestMode,
       reinvestReturnPct,
       tpsTaxMode,
+      dbKtcRatePct,
       ktcInstallmentRatePct,
     ]
   );
@@ -240,8 +266,11 @@ export default function SpousePensionTab({
     setReinvestMode('modeB2');
     setReinvestReturnPct(6.0);
     setTpsTaxMode('progressive');
-    setKtcInstallmentRatePct(KTC_DEFAULT_INSTALLMENT_RATE_PCT);
-    showToast('배우자 연금 시뮬레이터 설정을 기본값으로 복원했습니다.', 'info');
+    setKtcRateOverride(null);
+    showToast(
+      `배우자 시뮬레이터를 DB 최신 기준(공제회 연 ${dbKtcRatePct.toFixed(2)}%)으로 복원했습니다.`,
+      'info'
+    );
   };
 
   const resetUnitForm = (overrideNextYm?: string, savedTotalUnits?: number) => {
@@ -357,16 +386,22 @@ export default function SpousePensionTab({
                 7. 배우자 연금 통합 관리 (1979.08.25생 · 사학연금 · 교직원공제회 장기저축급여)
               </span>
             </div>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 tabular-nums">
-              만 50세(분할자격): 2029.08.25 · 사학연금 개시(만 62세): 2041.08
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 tabular-nums">
+                DB 정책 연동: 공제회 연 {dbKtcRatePct.toFixed(2)}%
+              </span>
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 tabular-nums">
+                만 50세(분할자격): 2029.08.25 · 사학연금 개시: 2041.08
+              </span>
+            </div>
           </div>
           <h2 className="text-xl md:text-2xl font-bold text-slate-900">
             사학연금(만 62세 종신) · 교직원공제회 30년 분할급여 · 구좌 증설 시뮬레이터
           </h2>
           <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
             2026년 10월 확정 적립금({KTC_BASE_BALANCE_OCT2026.toLocaleString()}원 · 원금{' '}
-            {KTC_BASE_PRINCIPAL_OCT2026.toLocaleString()}원)과 사학연금 298개월 재직 데이터를 바탕으로, 매월 입력하는 구좌 증설 실적 및 공제회 변동금리에 따른 월 연금과 30년 상환 스케줄을 자동 산출합니다.
+            {KTC_BASE_PRINCIPAL_OCT2026.toLocaleString()}원)과 정책 DB의 교직원공제회 급여율(연{' '}
+            {dbKtcRatePct.toFixed(2)}%)을 연동해, 월별 구좌 증설 실적 및 변동금리에 따른 월 연금과 30년 상환 스케줄을 자동 산출합니다.
           </p>
         </div>
 
@@ -477,12 +512,12 @@ export default function SpousePensionTab({
             <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
               <SlidersHorizontal className="w-4 h-4" />
               <span>
-                은퇴시점별 월 연금 · 수령종료 나이 통합 비교 (1번 총연금 탭과 실시간 동기화)
+                은퇴시점별 월 연금 · 수령종료 나이 통합 비교 (1번 총연금 탭 · 정책 DB 실시간 동기화)
               </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
-              3대 은퇴 시나리오 비교 ({currentAppliedUnits.toLocaleString()}구좌 · 분할급여 연{' '}
-              {ktcInstallmentRatePct.toFixed(2)}% 적용)
+              3대 은퇴 시나리오 비교 ({currentAppliedUnits.toLocaleString()}구좌 · 적립{' '}
+              {dbKtcRatePct.toFixed(2)}% / 분할 {ktcInstallmentRatePct.toFixed(2)}%)
             </h3>
           </div>
 
@@ -580,12 +615,12 @@ export default function SpousePensionTab({
           {/* 공제회 분할급여 변동금리 슬라이더 & 프리셋 */}
           <div className="pt-3.5 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
             <div className="lg:col-span-4">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-blue-800">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-blue-800">
                 <Percent className="w-3.5 h-3.5 text-blue-600" />
                 <span>공제회 분할급여 변동금리 스트레스 테스트</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                적립기(연 5.00%)는 유지하고 수령기 30년 분할급여율만 조정합니다.
+                적립기(정책 DB 연 {dbKtcRatePct.toFixed(2)}%)는 승인 시 자동 반영되며, 아래에서 수령기 30년 분할급여율을 시뮬레이션합니다.
               </p>
             </div>
 
@@ -594,7 +629,7 @@ export default function SpousePensionTab({
                 <span>적용 분할급여율 (연 3.50% – 6.00%)</span>
                 <span className="text-blue-700 tabular-nums">
                   연 {ktcInstallmentRatePct.toFixed(2)}%
-                  {Math.abs(ktcInstallmentRatePct - 5.0) < 0.01 ? ' (현행)' : ''}
+                  {!isCustomKtcRate ? ' (DB 최신 연동)' : ' (수동 테스트)'}
                 </span>
               </div>
               <input
@@ -603,21 +638,19 @@ export default function SpousePensionTab({
                 max={6.0}
                 step={0.1}
                 value={ktcInstallmentRatePct}
-                onChange={(e) =>
-                  setKtcInstallmentRatePct(Number(e.target.value))
-                }
+                onChange={(e) => handleChangeKtcRate(Number(e.target.value))}
                 className="w-full accent-blue-600 cursor-pointer"
               />
             </div>
 
-            <div className="lg:col-span-3 flex items-center gap-1.5">
+            <div className="lg:col-span-3 flex flex-wrap items-center gap-1.5">
               {KTC_RATE_PRESETS.map((rate) => {
                 const active = Math.abs(ktcInstallmentRatePct - rate) < 0.01;
                 return (
                   <button
                     key={rate}
                     type="button"
-                    onClick={() => setKtcInstallmentRatePct(rate)}
+                    onClick={() => handleChangeKtcRate(rate)}
                     className={`flex-1 h-8 rounded-lg text-[11px] font-bold border transition cursor-pointer tabular-nums ${
                       active
                         ? 'bg-blue-600 text-white border-blue-600'
@@ -628,6 +661,15 @@ export default function SpousePensionTab({
                   </button>
                 );
               })}
+              {isCustomKtcRate && (
+                <button
+                  type="button"
+                  onClick={() => setKtcRateOverride(null)}
+                  className="w-full h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition cursor-pointer"
+                >
+                  DB 최신 기준({dbKtcRatePct.toFixed(2)}%) 복원
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1233,8 +1275,8 @@ export default function SpousePensionTab({
           <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
             <ArrowUpRight className="w-4 h-4 text-rose-600" />
             <span>
-              {activeSim.meta.badge} ({formatYmDot(activeSim.meta.retireYm)} 퇴직 · 분할 연{' '}
-              {ktcInstallmentRatePct.toFixed(2)}%) 기준 구좌 증설에 따른 장기저축 · 30년 분할급여 변화
+              {activeSim.meta.badge} ({formatYmDot(activeSim.meta.retireYm)} 퇴직 · 적립{' '}
+              {dbKtcRatePct.toFixed(2)}% / 분할 {ktcInstallmentRatePct.toFixed(2)}%) 기준 장기저축 · 30년 분할급여 변화
             </span>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200">

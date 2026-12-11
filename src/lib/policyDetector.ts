@@ -42,17 +42,36 @@ function extractTag(block: string, tagName: string): string {
   return match ? decodeXmlEntities(match[1]) : '';
 }
 
-// 1단계: 공개 Google 뉴스 한국어 RSS 4개 주제를 병렬(Promise.all)로 동시 수집
+// 1단계: 공개 Google 뉴스 한국어 RSS 5개 주제를 병렬(Promise.all)로 동시 수집
 async function fetchPolicyNewsFromRss(): Promise<{
   success: boolean;
   articles: CleanNewsArticle[];
   errorMessage?: string;
 }> {
   const searchQueries = [
-    { topic: '국민연금', query: '국민연금 보험료율 A값 기준소득월액 확정 개정 when:180d' },
-    { topic: '퇴직연금', query: '퇴직연금 퇴직소득세 감면율 DC 위험자산 한도 근속연수공제 개정 확정 when:180d' },
-    { topic: '연금세제', query: '연금저축 IRP 세액공제 연금소득세 분리과세 한도 세법개정 확정 when:180d' },
-    { topic: 'ISA', query: '중개형 ISA 비과세 한도 납입한도 개정 확정 when:180d' },
+    {
+      topic: '국민연금',
+      query: '국민연금 보험료율 A값 기준소득월액 확정 개정 when:180d',
+    },
+    {
+      topic: '퇴직연금',
+      query:
+        '퇴직연금 퇴직소득세 감면율 DC 위험자산 한도 근속연수공제 개정 확정 when:180d',
+    },
+    {
+      topic: '연금세제',
+      query:
+        '연금저축 IRP 세액공제 연금소득세 분리과세 한도 세법개정 확정 when:180d',
+    },
+    {
+      topic: 'ISA',
+      query: '중개형 ISA 비과세 한도 납입한도 개정 확정 when:180d',
+    },
+    {
+      topic: '교직원공제회',
+      query:
+        '교직원공제회 장기저축급여 급여율 퇴직급여율 분할급여금 금리 인상 인하 조정 when:180d',
+    },
   ];
 
   const results = await Promise.all(
@@ -160,17 +179,18 @@ export async function runPolicyDetection() {
     }))
   );
 
-  const prompt = `오늘:${todayStr}. 대한민국 연금·퇴직소득세·세법 모니터링 AI.
+  const prompt = `오늘:${todayStr}. 대한민국 연금·퇴직소득세·교직원공제회 급여율 모니터링 AI.
 현재DB(k=rule_key,y=effective_year,c=category,l=label,v=value_num,u=unit):${compactRules}
 최신뉴스(t=주제,h=제목,u=url,d=날짜):${compactNews}
 규칙:
-1. 최신뉴스와 확정 법령 기준으로 현재DB의 rule_key 중 수치가 바뀌었거나 신규 연도 확정값이 나온 항목만 추출(change_type="PARAM_AUTO").
+1. 최신뉴스와 확정 법령·공지 기준으로 현재DB의 rule_key 중 수치가 바뀌었거나 신규 연도 확정값이 나온 항목만 추출(change_type="PARAM_AUTO").
 2. 근속연수공제 구간·과세표준 구간 등 계산식 구조 자체가 개정 확정된 경우 change_type="LOGIC_NOTICE"로 보고.
-3. 추측성 기사 제외. 공포·고시·국회통과는 confidence_status="시행확정", 정부안은 "참고_추진중".
+3. 추측성 기사 제외. 공포·고시·국회통과·공제회 공식조정 확정은 confidence_status="시행확정", 정부안은 "참고_추진중".
 4. source_url은 최신뉴스의 u 중 가장 관련 높은 링크 그대로 사용.
 5. 현재DB와 (rule_key,effective_year,value_num)이 동일하면 제외. 변경 없으면 [] 반환.
+6. 교직원공제회(rule_key="KTC_SAVINGS_RATE", category="교직원공제회")는 반드시 '장기저축급여(퇴직급여율)' 또는 '장기저축급여 분할급여금'의 연복리 급여율(%) 신규 조정만 추출할 것. 목돈급여·퇴직생활급여(부가금형)·대여이율(일반대여/복지누리대여)은 절대 제외하며, 기사에 언급된 조정 전 구금리(예: 기존 4.70% 등)를 신규 변경으로 오인하지 말 것.
 출력형식(JSON 배열만):
-[{"rule_key":"","effective_year":2027,"category":"퇴직연금","label":"","change_type":"PARAM_AUTO","proposed_value_num":0,"unit":"%","summary":"1문장 요약","law_basis":"근거법령","source_url":"","confidence_status":"시행확정"}]`;
+[{"rule_key":"","effective_year":2027,"category":"퇴직연금","label":"","change_type":"PARAM_AUTO","proposed_value_num":0,"unit":"%","summary":"1문장 요약","law_basis":"근거법령 또는 공제회 공지","source_url":"","confidence_status":"시행확정"}]`;
 
   const candidateModels = [
     process.env.GEMINI_MODEL?.trim() || 'gemini-flash-lite-latest',

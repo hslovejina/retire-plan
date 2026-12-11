@@ -141,6 +141,38 @@ export default function TotalPensionTab({
 
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
 
+  // DB 정책 연동 (국민연금 · 분리과세 한도 · 교직원공제회 급여율)
+  const activeRatePct = getPolicyValue(
+    policyRules,
+    'NPS_CONTRIBUTION_RATE',
+    currentYear,
+    9.5
+  );
+  const activeAValue = getPolicyValue(
+    policyRules,
+    'NPS_A_VALUE',
+    currentYear,
+    3193511
+  );
+  const activeFormulaFactor = getPolicyValue(
+    policyRules,
+    'NPS_FORMULA_FACTOR',
+    currentYear,
+    0.1071437
+  );
+  const separateTaxLimit = getPolicyValue(
+    policyRules,
+    'PENSION_SEPARATE_TAX_LIMIT',
+    policyTargetYear,
+    15000000
+  );
+  const dbKtcRatePct = getPolicyValue(
+    policyRules,
+    'KTC_SAVINGS_RATE',
+    currentYear,
+    KTC_DEFAULT_INSTALLMENT_RATE_PCT
+  );
+
   // 1) 국민연금 시뮬레이터 설정
   const [npsMode, setNpsMode] = usePersistentState<NpsMode>(
     'retire_sim_total_nps_mode',
@@ -201,7 +233,7 @@ export default function TotalPensionTab({
   const [personalDivYieldPct, setPersonalDivYieldPct] =
     usePersistentState<number>('retire_sim_ps_div_yield', 3.8);
 
-  // 4) 7번 배우자 탭과 localStorage 키 완전 동기화
+  // 4) 7번 배우자 탭과 localStorage 키 완전 동기화 (null = DB 최신 금리 자동 추종)
   const [spouseScenarioKey, setSpouseScenarioKey] =
     usePersistentState<SpouseScenarioKey>(
       'retire_sim_spouse_scenario',
@@ -216,10 +248,23 @@ export default function TotalPensionTab({
       'retire_sim_spouse_tps_tax',
       'progressive'
     );
-  const [spouseKtcRatePct, setSpouseKtcRatePct] = usePersistentState<number>(
-    'retire_sim_spouse_ktc_rate',
-    KTC_DEFAULT_INSTALLMENT_RATE_PCT
-  );
+  const [spouseKtcRateOverride, setSpouseKtcRateOverride] = usePersistentState<
+    number | null
+  >('retire_sim_spouse_ktc_rate_override', null);
+
+  const spouseKtcRatePct =
+    spouseKtcRateOverride !== null ? spouseKtcRateOverride : dbKtcRatePct;
+  const isCustomSpouseKtcRate =
+    spouseKtcRateOverride !== null &&
+    Math.abs(spouseKtcRateOverride - dbKtcRatePct) >= 0.01;
+
+  const handleChangeSpouseKtcRate = (nextRate: number) => {
+    if (Math.abs(nextRate - dbKtcRatePct) < 0.01) {
+      setSpouseKtcRateOverride(null);
+    } else {
+      setSpouseKtcRateOverride(nextRate);
+    }
+  };
 
   // CSV 백업 및 일괄 시세갱신용 전체 통합 데이터
   const allTransactions = useMemo(
@@ -326,32 +371,6 @@ export default function TotalPensionTab({
     setPersonalMonthlyAddInput('750000');
     showToast('통합 시뮬레이터 설정을 기본값으로 복원했습니다.', 'info');
   };
-
-  // DB 정책 연동
-  const activeRatePct = getPolicyValue(
-    policyRules,
-    'NPS_CONTRIBUTION_RATE',
-    currentYear,
-    9.5
-  );
-  const activeAValue = getPolicyValue(
-    policyRules,
-    'NPS_A_VALUE',
-    currentYear,
-    3193511
-  );
-  const activeFormulaFactor = getPolicyValue(
-    policyRules,
-    'NPS_FORMULA_FACTOR',
-    currentYear,
-    0.1071437
-  );
-  const separateTaxLimit = getPolicyValue(
-    policyRules,
-    'PENSION_SEPARATE_TAX_LIMIT',
-    policyTargetYear,
-    15000000
-  );
 
   const taxPolicyRates = useMemo(
     () => getDcTaxPolicyRates(policyRules, policyTargetYear),
@@ -778,7 +797,7 @@ export default function TotalPensionTab({
     dcDivYieldPct,
   ]);
 
-  // 5. 배우자 연금 & 부부 합산 시뮬레이션 (은퇴시점별 × 공백기 운용형태별 × 공제회 변동금리)
+  // 5. 배우자 연금 & 부부 합산 시뮬레이션 (은퇴시점별 × 공백기 운용형태별 × 정책 DB/변동금리)
   const spouseCurrentUnits = useMemo(() => {
     if (spouseUnitChanges.length === 0) return KTC_BASE_UNITS;
     const sorted = [...spouseUnitChanges].sort((a, b) =>
@@ -796,6 +815,7 @@ export default function TotalPensionTab({
           reinvestMode: spouseReinvestMode,
           reinvestReturnPct: spouseReinvestReturnPct,
           tpsTaxMode: spouseTpsTaxMode,
+          ktcAccumRatePct: dbKtcRatePct,
           ktcInstallmentRatePct: spouseKtcRatePct,
         })
       ),
@@ -804,6 +824,7 @@ export default function TotalPensionTab({
       spouseReinvestMode,
       spouseReinvestReturnPct,
       spouseTpsTaxMode,
+      dbKtcRatePct,
       spouseKtcRatePct,
     ]
   );
@@ -845,6 +866,7 @@ export default function TotalPensionTab({
         reinvestMode: m.key,
         reinvestReturnPct: spouseReinvestReturnPct,
         tpsTaxMode: spouseTpsTaxMode,
+        ktcAccumRatePct: dbKtcRatePct,
         ktcInstallmentRatePct: spouseKtcRatePct,
       });
 
@@ -875,6 +897,7 @@ export default function TotalPensionTab({
     spouseUnitChanges,
     spouseReinvestReturnPct,
     spouseTpsTaxMode,
+    dbKtcRatePct,
     spouseKtcRatePct,
     pensionSim.totalMonthlyReal,
   ]);
@@ -1671,13 +1694,14 @@ export default function TotalPensionTab({
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-rose-700">
               <HeartHandshake className="w-4 h-4" />
               <span>
-                부부 합산 월 연금 통합 시뮬레이션 (HS ♥ JA · 7번 배우자 탭 DB 실시간 연동)
+                부부 합산 월 연금 통합 시뮬레이션 (HS ♥ JA · 7번 배우자 탭 · 정책 DB 실시간 연동)
               </span>
               <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-[11px] tabular-nums">
                 배우자 장기저축 {spouseCurrentUnits.toLocaleString()}구좌 반영
               </span>
               <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[11px] tabular-nums">
-                분할급여 연 {spouseKtcRatePct.toFixed(2)}%
+                공제회 적립 {dbKtcRatePct.toFixed(2)}% / 분할{' '}
+                {spouseKtcRatePct.toFixed(2)}%
               </span>
             </div>
             <h3 className="text-base md:text-lg font-bold text-slate-900 mt-1">
@@ -1828,20 +1852,21 @@ export default function TotalPensionTab({
           </div>
         </div>
 
-        {/* 교직원공제회 분할급여 변동금리 빠른 전환 바 (7번 배우자 탭과 동기화) */}
+        {/* 교직원공제회 분할급여 변동금리 빠른 전환 바 (정책 DB · 7번 탭 동기화) */}
         <div className="bg-blue-50/50 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-blue-900">
-            교직원공제회 분할급여 변동금리 (7번 탭 동기화):{' '}
+            교직원공제회 분할급여 변동금리 (DB 기준 연 {dbKtcRatePct.toFixed(2)}%):{' '}
             <span className="text-blue-700 tabular-nums">
-              연 {spouseKtcRatePct.toFixed(2)}%
+              적용 연 {spouseKtcRatePct.toFixed(2)}%
+              {!isCustomSpouseKtcRate ? ' (자동 연동)' : ' (수동 테스트)'}
             </span>
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {[4.0, 4.5, 5.0, 5.5].map((rate) => (
               <button
                 key={rate}
                 type="button"
-                onClick={() => setSpouseKtcRatePct(rate)}
+                onClick={() => handleChangeSpouseKtcRate(rate)}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer tabular-nums ${
                   Math.abs(spouseKtcRatePct - rate) < 0.01
                     ? 'bg-blue-600 text-white border-blue-600'
@@ -1851,6 +1876,15 @@ export default function TotalPensionTab({
                 {rate.toFixed(1)}%
               </button>
             ))}
+            {isCustomSpouseKtcRate && (
+              <button
+                type="button"
+                onClick={() => setSpouseKtcRateOverride(null)}
+                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition cursor-pointer"
+              >
+                DB 기준 복원
+              </button>
+            )}
           </div>
         </div>
 

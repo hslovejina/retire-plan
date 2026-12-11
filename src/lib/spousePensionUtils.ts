@@ -11,7 +11,6 @@ export const KTC_BASE_PRINCIPAL_OCT2026 = 112200000;
 export const KTC_BASE_BALANCE_OCT2026 = 153522680;
 export const KTC_DEFAULT_INSTALLMENT_RATE_PCT = 5.0;
 
-const KTC_ACCUM_ANNUAL_RATE = 0.05;
 const KTC_INSTALLMENT_MONTHS = 360;
 
 export interface SpouseScenarioMeta {
@@ -130,6 +129,7 @@ export interface KtcProjectionResult {
   netLumpSumKrw: number;
   convertedPrincipalKrw: number; // 100만 원 단위 전환 원금
   leftoverCashKrw: number; // 100만 원 미만 끝수 일시금
+  accumRatePct: number; // 적용된 적립기 연복리 금리(%)
   installmentRatePct: number; // 적용된 분할급여 연복리 금리(%)
   installmentMonthlyGrossKrw: number;
   installmentMonthlyTaxKrw: number;
@@ -145,6 +145,7 @@ export interface KtcProjectionResult {
 
 export interface SpouseScenarioSimulation {
   meta: SpouseScenarioMeta;
+  ktcAccumRatePct: number;
   ktcInstallmentRatePct: number;
   ktcKeep2100: KtcProjectionResult;
   ktcActualSchedule: KtcProjectionResult;
@@ -337,6 +338,7 @@ export function projectKtcBySchedule(params: {
   ktcTotalMonths: number;
   unitChanges: readonly SpouseUnitChangeRow[];
   overrideFixedUnitsFromDec2026?: number;
+  ktcAccumRatePct?: number;
   ktcInstallmentRatePct?: number;
   installmentStartYm?: string;
 }): KtcProjectionResult {
@@ -345,6 +347,7 @@ export function projectKtcBySchedule(params: {
     ktcTotalMonths,
     unitChanges,
     overrideFixedUnitsFromDec2026,
+    ktcAccumRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
     ktcInstallmentRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
     installmentStartYm,
   } = params;
@@ -353,8 +356,11 @@ export function projectKtcBySchedule(params: {
     a.effective_ym.localeCompare(b.effective_ym)
   );
 
-  // 적립기: 연복리 5.00%의 월 실효 이자율
-  const accumMonthlyRate = Math.pow(1 + KTC_ACCUM_ANNUAL_RATE, 1 / 12) - 1;
+  // 적립기: DB 연동 공제회 연복리 금리(기본 5.00%)의 월 실효 이자율
+  const safeAccumRatePct = Math.max(0, ktcAccumRatePct);
+  const accumAnnualRate = safeAccumRatePct / 100;
+  const accumMonthlyRate =
+    accumAnnualRate > 0 ? Math.pow(1 + accumAnnualRate, 1 / 12) - 1 : 0;
 
   let principal = KTC_BASE_PRINCIPAL_OCT2026;
   let balance = KTC_BASE_BALANCE_OCT2026;
@@ -398,7 +404,7 @@ export function projectKtcBySchedule(params: {
   const convertedPrincipalKrw = Math.floor(netLumpSumKrw / 1000000) * 1000000;
   const leftoverCashKrw = netLumpSumKrw - convertedPrincipalKrw;
 
-  // 수령기(분할급여): 선택 변동금리(기본 연 5.00%) 적용 30년(360회) 원리금균등 분할급여
+  // 수령기(분할급여): 선택 변동금리(기본 DB 최신 금리) 적용 30년(360회) 원리금균등 분할급여
   const safeInstallmentRatePct = Math.max(0, ktcInstallmentRatePct);
   const installmentAnnualRate = safeInstallmentRatePct / 100;
   const installmentMonthlyRate =
@@ -458,6 +464,7 @@ export function projectKtcBySchedule(params: {
     netLumpSumKrw,
     convertedPrincipalKrw,
     leftoverCashKrw,
+    accumRatePct: safeAccumRatePct,
     installmentRatePct: safeInstallmentRatePct,
     installmentMonthlyGrossKrw,
     installmentMonthlyTaxKrw,
@@ -498,6 +505,7 @@ export function simulateSpouseScenario(params: {
   reinvestReturnPct: number;
   drawRatePct?: number;
   tpsTaxMode: PrivatePensionTaxMode;
+  ktcAccumRatePct?: number;
   ktcInstallmentRatePct?: number;
 }): SpouseScenarioSimulation {
   const {
@@ -507,7 +515,8 @@ export function simulateSpouseScenario(params: {
     reinvestReturnPct,
     drawRatePct = 5.0,
     tpsTaxMode,
-    ktcInstallmentRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
+    ktcAccumRatePct = KTC_DEFAULT_INSTALLMENT_RATE_PCT,
+    ktcInstallmentRatePct = ktcAccumRatePct,
   } = params;
 
   const ktcKeep2100 = projectKtcBySchedule({
@@ -515,6 +524,7 @@ export function simulateSpouseScenario(params: {
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges: [],
     overrideFixedUnitsFromDec2026: KTC_BASE_UNITS,
+    ktcAccumRatePct,
     ktcInstallmentRatePct,
     installmentStartYm: meta.installmentStartYm,
   });
@@ -523,6 +533,7 @@ export function simulateSpouseScenario(params: {
     retireYm: meta.retireYm,
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges,
+    ktcAccumRatePct,
     ktcInstallmentRatePct,
     installmentStartYm: meta.installmentStartYm,
   });
@@ -532,6 +543,7 @@ export function simulateSpouseScenario(params: {
     ktcTotalMonths: meta.ktcTotalMonths,
     unitChanges: [],
     overrideFixedUnitsFromDec2026: KTC_MAX_UNITS,
+    ktcAccumRatePct,
     ktcInstallmentRatePct,
     installmentStartYm: meta.installmentStartYm,
   });
@@ -648,6 +660,7 @@ export function simulateSpouseScenario(params: {
 
   return {
     meta,
+    ktcAccumRatePct,
     ktcInstallmentRatePct,
     ktcKeep2100,
     ktcActualSchedule,

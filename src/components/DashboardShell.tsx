@@ -160,7 +160,7 @@ export default function DashboardShell({
     {
       key: 'retirement',
       label: '3. 퇴직연금',
-      subLabel: 'DC·25년수령',
+      subLabel: 'DC·월배당/분할',
       icon: Briefcase,
     },
     {
@@ -175,7 +175,12 @@ export default function DashboardShell({
       subLabel: 'ISA·연금2학자금',
       icon: ShieldAlert,
     },
-    { key: 'roadmap', label: '6. 로드맵', subLabel: '8대실행일정', icon: Map },
+    {
+      key: 'roadmap',
+      label: '6. 로드맵',
+      subLabel: `${milestones.length}대실행일정`,
+      icon: Map,
+    },
     {
       key: 'spouse',
       label: '7. 배우자',
@@ -291,7 +296,10 @@ export default function DashboardShell({
           )}
           {activeTab === 'roadmap' && <RoadmapTab milestones={milestones} />}
           {activeTab === 'spouse' && (
-            <SpousePensionTab spouseUnitChanges={spouseUnitChanges} />
+            <SpousePensionTab
+              spouseUnitChanges={spouseUnitChanges}
+              policyRules={policyRules}
+            />
           )}
         </main>
 
